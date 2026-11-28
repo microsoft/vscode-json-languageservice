@@ -96,6 +96,58 @@ suite('JSON Schema', () => {
 		}
 	};
 
+	for (const draft of ['http://json-schema.org/draft-06/schema#', 'http://json-schema.org/draft-07/schema#']) {
+		for (const minContains of [0, 2]) {
+			for (const text of ['[]', '["text"]', '[1]']) {
+				test(`contains ignores unsupported minContains=${minContains} in ${draft}: ${text}`, async () => {
+					const ls = getLanguageService({});
+					const { textDoc, jsonDoc } = toDocument(text);
+					const diagnostics = await ls.doValidation(textDoc, jsonDoc, {}, {
+						$schema: draft, contains: { type: 'number' }, minContains
+					});
+					assert.strictEqual(diagnostics.length, text === '[1]' ? 0 : 1);
+					if (diagnostics.length) {
+						assert.strictEqual(getMessageText(diagnostics[0].message), 'Array does not contain required item.');
+						assert.deepEqual(diagnostics[0].range, Range.create(0, 0, 0, text.length));
+					}
+				});
+			}
+		}
+	}
+
+	for (const draft of ['https://json-schema.org/draft/2019-09/schema', 'https://json-schema.org/draft/2020-12/schema']) {
+		for (const minContains of [0, 2]) {
+			for (const text of ['[]', '[1]', '[1,2]']) {
+				test(`contains preserves enabled minContains=${minContains} in ${draft}: ${text}`, async () => {
+					const ls = getLanguageService({});
+					const { textDoc, jsonDoc } = toDocument(text);
+					const diagnostics = await ls.doValidation(textDoc, jsonDoc, {}, {
+						$schema: draft, contains: { type: 'number' }, minContains
+					});
+					assert.strictEqual(diagnostics.length, minContains === 2 && text !== '[1,2]' ? 1 : 0);
+				});
+			}
+		}
+
+		for (const minContains of [undefined, 0, 2]) {
+			test(`contains ignores vocabulary-disabled minContains=${minContains} in ${draft}`, async () => {
+				const metaUri = 'https://example.com/applicator-only';
+				const vocabularyPrefix = draft.replace('/schema', '/vocab/');
+				const metaSchema: JSONSchema = {
+					$schema: draft,
+					$vocabulary: { [vocabularyPrefix + 'core']: true, [vocabularyPrefix + 'applicator']: true }
+				};
+				const ls = getLanguageService({ schemaRequestService: newMockRequestService({ [metaUri]: metaSchema }) });
+				const { textDoc, jsonDoc } = toDocument('[1]');
+				const diagnostics = await ls.doValidation(textDoc, jsonDoc, {}, {
+					$schema: metaUri, contains: false, minContains
+				});
+				assert.strictEqual(diagnostics.length, 1);
+				assert.strictEqual(getMessageText(diagnostics[0].message), 'Array does not contain required item.');
+			});
+		}
+	}
+
 	test('Referenced properties are allowed alongside additionalProperties', async function () {
 		const fixturePath = path.join(__dirname, '../../../src/test/fixtures/settings-example.json');
 		const documentUri = url.pathToFileURL(fixturePath).toString();
