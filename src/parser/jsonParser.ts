@@ -1097,16 +1097,17 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 					}
 				}
 			}
-			if (containsCount === 0 && !isNumber(schema.minContains)) {
+			const minContains = enabled('minContains') ? schema.minContains : undefined;
+			if (containsCount === 0 && !isNumber(minContains)) {
 				validationResult.problems.push({
 					location: { offset: node.offset, length: node.length },
 					message: schema.errorMessage || l10n.t('Array does not contain required item.')
 				});
 			}
-			if (isNumber(schema.minContains) && containsCount < schema.minContains && enabled('minContains')) {
+			if (isNumber(minContains) && containsCount < minContains) {
 				validationResult.problems.push({
 					location: { offset: node.offset, length: node.length },
-					message: schema.errorMessage || l10n.t('Array has too few items that match the contains contraint. Expected {0} or more.', schema.minContains)
+					message: schema.errorMessage || l10n.t('Array has too few items that match the contains contraint. Expected {0} or more.', minContains)
 				});
 			}
 			if (isNumber(schema.maxContains) && containsCount > schema.maxContains && enabled('maxContains')) {
