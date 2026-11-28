@@ -1039,7 +1039,9 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 	function _validateArrayNode(node: ArrayASTNode): void {
 		let prefixItemsSchemas: JSONSchemaRef[] | undefined;
 		let additionalItemSchema: JSONSchemaRef | undefined;
-		if (context.schemaDraft >= SchemaDraft.v2020_12) {
+		// Without a declared draft, keep supporting the tuple form of `items` (draft-04 to 2019-09).
+		const isLegacyTuple = Array.isArray(schema.items) && schema.prefixItems === undefined && context.explicitSchemaDraft === undefined;
+		if (context.schemaDraft >= SchemaDraft.v2020_12 && !isLegacyTuple) {
 			prefixItemsSchemas = schema.prefixItems;
 			additionalItemSchema = !Array.isArray(schema.items) ? schema.items : undefined;
 		} else {

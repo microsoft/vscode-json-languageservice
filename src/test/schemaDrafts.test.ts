@@ -40,6 +40,29 @@ suite('Combined schema drafts', () => {
 		});
 	}
 
+	test('tuple items apply when no draft is declared', async () => {
+		const service = createService([{
+			type: 'array', items: [{ type: 'string', description: 'First item' }, { type: 'integer' }], additionalItems: false
+		}]);
+		for (const [text, errors] of [['[42,"foo"]', 2], ['["foo",42]', 0], ['["foo",42,true]', 1]] as const) {
+			const document = TextDocument.create('file:///test.json', 'json', 0, text);
+			const diagnostics = await service.doValidation(document, service.parseJSONDocument(document));
+			assert.strictEqual(diagnostics.length, errors, text);
+		}
+		const document = TextDocument.create('file:///test.json', 'json', 0, '["foo",42]');
+		const hover = await service.doHover(document, document.positionAt(2), service.parseJSONDocument(document));
+		assert.deepStrictEqual(hover?.contents, ['First item']);
+	});
+
+	test('tuple items are ignored when 2020-12 is declared', async () => {
+		const service = createService([{
+			$schema: 'https://json-schema.org/draft/2020-12/schema',
+			type: 'array', items: [{ type: 'string' }, { type: 'integer' }], additionalItems: false
+		}]);
+		const document = TextDocument.create('file:///test.json', 'json', 0, '[42,"foo",true]');
+		assert.deepStrictEqual(await service.doValidation(document, service.parseJSONDocument(document)), []);
+	});
+
 	test('mixed drafts keep their own array semantics in either association order', async () => {
 		const legacy: JSONSchema = {
 			$schema: 'https://json-schema.org/draft-07/schema',
