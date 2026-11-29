@@ -2013,6 +2013,22 @@ suite('JSON Schema', () => {
 		assertMatchingSchemas(ls, positives, negatives);
 	});
 
+	test('Schema matching with question marks stays within path segments', async function () {
+		const ls = getLanguageService({ workspaceContext });
+		ls.configure({ schemas: [{ uri: 'http://myschemastore/myschemabar', fileMatch: ['application?settings.json'], schema: { required: ['foo'] } }] });
+
+		for (const [uri, expectedErrors] of [
+			['file:///folder/application-settings.json', 1],
+			['file:///folder/application/settings.json', 0],
+			['file:///folder/applicationsettings.json', 0],
+			['file:///folder/application--settings.json', 0]
+		] as const) {
+			const { textDoc, jsonDoc } = toDocument('{}', undefined, uri);
+			const diagnostics = await ls.doValidation(textDoc, jsonDoc);
+			assert.deepStrictEqual(diagnostics.map(diagnostic => diagnostic.message), expectedErrors ? ['Missing property "foo".'] : [], uri);
+		}
+	});
+
 	test('Schema matching with folder URI ', async function () {
 
 		const ls = getLanguageService({ workspaceContext });

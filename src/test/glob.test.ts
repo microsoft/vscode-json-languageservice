@@ -211,6 +211,8 @@ suite('Glob', () => {
         let p = 'node?modules';
 
         assertGlobMatch(p, 'node_modules');
+        assertNoGlobMatch(p, 'node/modules');
+        assertNoGlobMatch(p, 'node\nmodules');
         assertNoGlobMatch(p, 'node_super_modules');
         assertNoGlobMatch(p, 'node_module');
         assertNoGlobMatch(p, '/node_modules');
@@ -218,10 +220,36 @@ suite('Glob', () => {
 
         p = '?';
         assertGlobMatch(p, 'h');
+        assertNoGlobMatch(p, '/');
+        assertNoGlobMatch(p, '');
         assertNoGlobMatch(p, 'html.txt');
         assertNoGlobMatch(p, 'htm.txt');
         assertNoGlobMatch(p, 'folder/foo.js');
         assertNoGlobMatch(p, '/node_modules/foo.js');
+    });
+
+    test('questionmark keeps existing escaped and character class matching', () => {
+        let p = 'config\\?.json';
+        assertGlobMatch(p, 'config..json');
+        assertNoGlobMatch(p, 'config/.json');
+
+        p = 'config[?].json';
+        assertGlobMatch(p, 'config..json');
+        assertNoGlobMatch(p, 'config?.json');
+        assertNoGlobMatch(p, 'config/.json');
+        assertNoGlobMatch(p, 'configa.json');
+    });
+
+    test('questionmark with escaped character class delimiters', () => {
+        let p = '\\[?';
+        assertGlobMatch(p, '[a');
+        assertNoGlobMatch(p, '[/');
+
+        p = '[\\]?]';
+        assertGlobMatch(p, ']');
+        assertGlobMatch(p, '.');
+        assertNoGlobMatch(p, '?');
+        assertNoGlobMatch(p, '/');
     });
 
     test('globstar', () => {
