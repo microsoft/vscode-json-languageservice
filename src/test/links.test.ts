@@ -134,4 +134,80 @@ suite('JSON Find Links', () => {
 		// $ref to a non-existing anchor
 		await testFindLinksFor('{"$defs": {"foo": {"$anchor": "other"}}, "properties": {"x": {"$ref": "#missing"}}}', null);
 	});
+	for (const nestedFirst of [true, false]) {
+		test(`FindDefinition anchor stays in its resource (nestedFirst=${nestedFirst})`, async function () {
+			const nested = { $id: 'https://example.com/nested', $anchor: 'same' };
+			const local = { title: 'local', $anchor: 'same' };
+			const value = JSON.stringify({
+				$id: 'https://example.com/root',
+				$defs: nestedFirst ? { nested, local } : { local, nested },
+				$ref: '#same'
+			});
+			await testFindLinksFor(value, { target: value.indexOf('{"title":"local"'), offset: value.indexOf('#same'), length: 5 });
+		});
+	}
+
+	test('FindDefinition does not find a root anchor in an embedded resource', async function () {
+		const value = JSON.stringify({ $defs: { nested: { $id: 'nested.json', $anchor: 'same' } }, $ref: '#same' });
+		await testFindLinksFor(value, null);
+	});
+
+	for (const id of ['https://example.com/nested', 'nested.json']) {
+		for (const fragment of ['#same', '#/$defs/local', '#']) {
+			test(`FindDefinition ${fragment} uses its containing resource (${id})`, async function () {
+				const value = JSON.stringify({
+					$defs: {
+						outer: { $anchor: 'same' },
+						local: { title: 'outer pointer' },
+						nested: {
+							$id: id,
+							$defs: { local: { title: 'inner', $anchor: 'same' } },
+							$ref: fragment
+						}
+					}
+				});
+				await testFindLinksFor(value, {
+					target: fragment === '#' ? value.indexOf('{"$id"') : value.indexOf('{"title":"inner"'),
+					offset: value.lastIndexOf(fragment),
+					length: fragment.length
+				});
+			});
+		}
+	}
+
+	test('FindDefinition does not use a parent anchor for an embedded fragment', async function () {
+		const value = JSON.stringify({
+			$anchor: 'same', $defs: { nested: { $id: 'nested.json', $ref: '#same' } }
+		});
+		await testFindLinksFor(value, null);
+	});
+
+	for (const hasLocalAnchor of [false, true]) {
+		test(`FindDefinition explicit embedded URI keeps anchor scope (local=${hasLocalAnchor})`, async function () {
+			const ref = 'https://example.com/embedded#same';
+			const value = JSON.stringify({
+				$defs: {
+					embedded: {
+						$id: 'https://example.com/embedded',
+						$defs: {
+							deeper: { $id: 'deeper.json', $anchor: 'same' },
+							...(hasLocalAnchor ? { local: { title: 'local', $anchor: 'same' } } : {})
+						}
+					}
+				},
+				$ref: ref
+			});
+			await testFindLinksFor(value, hasLocalAnchor ? {
+				target: value.indexOf('{"title":"local"'), offset: value.indexOf(ref), length: ref.length
+			} : null);
+		});
+	}
+
+	test('FindDefinition fragment-only legacy id does not create a resource boundary', async function () {
+		const ref = '#/$defs/local';
+		const value = JSON.stringify({
+			$defs: { local: { title: 'local' }, nested: { $id: '#legacy', $ref: ref } }
+		});
+		await testFindLinksFor(value, { target: value.indexOf('{"title":"local"'), offset: value.indexOf(ref), length: ref.length });
+	});
 });
