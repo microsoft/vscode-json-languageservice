@@ -13,7 +13,7 @@ export function findLinks(document: TextDocument, doc: JSONDocument): PromiseLik
 	doc.visit(node => {
 		if (node.type === "property" && node.keyNode.value === "$ref" && node.valueNode?.type === 'string') {
 			const path = node.valueNode.value;
-			const targetNode = findTargetNode(doc, path);
+			const targetNode = findTargetNode(doc, path, node);
 			if (targetNode) {
 				const targetPos = document.positionAt(targetNode.offset);
 				links.push({
@@ -31,22 +31,23 @@ function createRange(document: TextDocument, node: ASTNode): Range {
 	return Range.create(document.positionAt(node.offset + 1), document.positionAt(node.offset + node.length - 1));
 }
 
-function findTargetNode(doc: JSONDocument, path: string): ASTNode | null {
+function findTargetNode(doc: JSONDocument, path: string, reference: ASTNode): ASTNode | null {
 	const hashIndex = path.indexOf('#');
 	if (hashIndex >= 0) {
 		path = path.substring(0, hashIndex + 1) + decodeUriFragment(path.substring(hashIndex + 1));
 	}
 
+	const resourceRoot = findSchemaResource(reference) ?? doc.root;
 	const tokens = parseJSONPointer(path);
 	if (tokens) {
-		return findNode(tokens, doc.root);
+		return findNode(tokens, resourceRoot);
 	}
 
 	if (path.charAt(0) === '#') {
 		// Plain-name fragment: anchor reference (e.g. #foo)
 		const anchor = path.substring(1);
 		if (anchor.length > 0) {
-			return findAnchorNode(doc, anchor);
+			return findAnchorInSubtree(resourceRoot, anchor);
 		}
 		return null;
 	}
@@ -102,8 +103,22 @@ function findNode(pointer: string[], node: ASTNode | null | undefined): ASTNode 
 	return null;
 }
 
-function findAnchorNode(doc: JSONDocument, anchor: string): ASTNode | null {
-	return findAnchorInSubtree(doc.root, anchor);
+function hasSchemaResourceId(node: ASTNode): boolean {
+	return node.type === 'object' && node.properties.some(prop =>
+		(prop.keyNode.value === '$id' || prop.keyNode.value === 'id') &&
+		prop.valueNode?.type === 'string' && prop.valueNode.value.length > 0 &&
+		prop.valueNode.value.charAt(0) !== '#'
+	);
+}
+
+function findSchemaResource(node: ASTNode | undefined): ASTNode | undefined {
+	while (node) {
+		if (hasSchemaResourceId(node)) {
+			return node;
+		}
+		node = node.parent;
+	}
+	return undefined;
 }
 
 function findAnchorInSubtree(root: ASTNode | null | undefined, anchor: string): ASTNode | null {
@@ -112,6 +127,9 @@ function findAnchorInSubtree(root: ASTNode | null | undefined, anchor: string): 
 	}
 	let result: ASTNode | null = null;
 	const visit = (node: ASTNode): boolean => {
+		if (node !== root && hasSchemaResourceId(node)) {
+			return true;
+		}
 		if (node.type === 'object') {
 			for (const prop of node.properties) {
 				// $anchor: "foo" (2019-09+)
