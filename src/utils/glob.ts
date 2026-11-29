@@ -33,6 +33,8 @@ export function createRegex(glob: string, opts: { extended?: boolean, globstar?:
     // a group (eg {*.html,*.js}), and false otherwise.
     let inGroup = false;
 
+    let inCharacterClass = false;
+
     // RegExp flags (eg "i" ) to pass in to RegExp constructor.
     const flags = opts && typeof (opts.flags) === "string" ? opts.flags : "";
 
@@ -56,13 +58,17 @@ export function createRegex(glob: string, opts: { extended?: boolean, globstar?:
 
             case "?":
                 if (extended) {
-                    reStr += ".";
+                    // Keep the existing regex translation inside classes and after escapes.
+                    reStr += inCharacterClass || isEscaped(str, i) ? "." : "(?!/).";
                     break;
                 }
 
             case "[":
             case "]":
                 if (extended) {
+                    if (!isEscaped(str, i)) {
+                        inCharacterClass = c === "[";
+                    }
                     reStr += c;
                     break;
                 }
@@ -139,4 +145,12 @@ export function createRegex(glob: string, opts: { extended?: boolean, globstar?:
     }
 
     return new RegExp(reStr, flags);
+}
+
+function isEscaped(pattern: string, index: number): boolean {
+    let backslashes = 0;
+    for (let i = index - 1; i >= 0 && pattern[i] === "\\"; i--) {
+        backslashes++;
+    }
+    return backslashes % 2 === 1;
 }
