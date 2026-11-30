@@ -2930,6 +2930,44 @@ suite('JSON Parser', () => {
 		assert.strictEqual(semanticErrors![0].message, 'Value is not accepted. Valid values: "a", "b", "c", "d".');
 	});
 
+	for (const keyword of ['anyOf', 'oneOf']) {
+		test(`${keyword} merges enum and const diagnostics for the same property`, () => {
+			const schema: JSONSchema = {
+				[keyword]: [
+					{ properties: { shape: { const: 'rectangle' }, color: { enum: ['red', 'green'] } } },
+					{ properties: { color: { const: 'blue' }, shape: { const: 'square' } } },
+				]
+			};
+			const text = '{"shape":"?", "color":"!"}';
+			const problems = validate(text, schema)!;
+			assert.deepStrictEqual(problems.map(p => [p.range, p.message]), [
+				[toRange(text, text.indexOf('"?"'), 3), 'Value does not match the values declared in the schema alternatives ("rectangle", "square").'],
+				[toRange(text, text.indexOf('"!"'), 3), 'Value does not match the values declared in the schema alternatives ("red", "green", "blue").'],
+			]);
+			assert.deepStrictEqual(validate('{"shape":"square", "color":"blue"}', schema), []);
+		});
+	}
+
+	test('alternative value messages preserve custom errors and shared constraints', () => {
+		const schema: JSONSchema = { anyOf: [
+			{ properties: { shape: { const: 'rectangle', errorMessage: 'Choose a shape.' }, color: { const: 'red' } } },
+			{ properties: { shape: { const: 'square' }, color: { const: 'red' } } },
+		] };
+		const problems = validate('{"shape":"?", "color":"!"}', schema)!;
+		assert.deepStrictEqual(problems.map(p => p.message), ['Choose a shape.', 'Value must be "red".']);
+	});
+
+	test('keeps the selected property diagnostic when a conjunction or overlapping oneOf constrains the alternatives', () => {
+		const text = '{"shape":"?"}';
+		const first = { properties: { shape: { const: 'rectangle' } } };
+		const compound = { properties: { shape: { allOf: [{ enum: ['square', 'circle'] }, { enum: ['square', '?'] }] } } };
+		assert.deepStrictEqual(validate(text, { anyOf: [first, compound] })!.map(p => p.message), ['Value must be "rectangle".']);
+
+		const second = { properties: { shape: { const: 'square' } } };
+		const overlapping = { properties: { shape: { enum: ['square', 'circle'] } } };
+		assert.deepStrictEqual(validate(text, { oneOf: [first, second, overlapping] })!.map(p => p.message), ['Value must be "rectangle".']);
+	});
+
 	test('validate DocumentLanguageSettings: trailingCommas', async function () {
 		const { textDoc, jsonDoc } = toDocument('{ "pages": [  "pages/index", "pages/log", ] }');
 

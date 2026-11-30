@@ -50,6 +50,55 @@ export interface IProblem {
 	message: string;
 }
 
+class EnumMismatchProblem implements IProblem {
+	public readonly code = ErrorCode.EnumValueMismatch;
+	public canMerge = true;
+
+	constructor(public readonly location: ASTNode, public values: unknown[], public kind: 'enum' | 'const' | 'alternatives', private readonly customMessage?: string) { }
+
+	public get message(): string {
+		if (this.customMessage) {
+			return this.customMessage;
+		}
+		if (this.kind === 'const') {
+			return l10n.t('Value must be {0}.', JSON.stringify(this.values[0]));
+		}
+		const values = this.values.map(v => JSON.stringify(v)).join(', ');
+		if (this.kind === 'alternatives') {
+			return l10n.t('Value does not match the values declared in the schema alternatives ({0}).', values);
+		}
+		return l10n.t('Value is not accepted. Valid values: {0}.', values);
+	}
+
+	public mergeAlternatives(alternatives: EnumMismatchProblem[], exclusive: boolean): void {
+		const values = new Set<unknown>();
+		const objects: object[] = [];
+		let originalSize = 0;
+		for (const problem of [this, ...alternatives]) {
+			const previousSize = values.size;
+			for (const value of problem.values) {
+				if (value !== null && typeof value === 'object') {
+					if (objects.some(other => equals(value, other))) {
+						continue;
+					}
+					objects.push(value);
+				}
+				values.add(value);
+			}
+			if (problem === this) {
+				originalSize = values.size;
+			} else if (exclusive && values.size < previousSize + problem.values.length) {
+				// A shared value can itself fail oneOf.
+				return;
+			}
+		}
+		if (values.size > originalSize) {
+			this.values = [...values];
+			this.kind = 'alternatives';
+		}
+	}
+}
+
 export abstract class ASTNodeImpl {
 
 	public readonly abstract type: 'object' | 'property' | 'array' | 'number' | 'boolean' | 'null' | 'string';
@@ -303,18 +352,34 @@ export class ValidationResult {
 		this.mergeProcessedProperties(validationResult);
 	}
 
-	public mergeEnumValues(validationResult: ValidationResult): void {
-		if (!this.enumValueMatch && !validationResult.enumValueMatch && this.enumValues && validationResult.enumValues) {
-			this.enumValues = this.enumValues.concat(validationResult.enumValues);
+	private enumProblemsByNode(): Map<ASTNode, EnumMismatchProblem | undefined> {
+		const problems = new Map<ASTNode, EnumMismatchProblem | undefined>();
+		for (const problem of this.problems) {
+			if (problem instanceof EnumMismatchProblem) {
+				problems.set(problem.location, problem.canMerge && !problems.has(problem.location) ? problem : undefined);
+			}
 		}
+		return problems;
 	}
 
-	public updateEnumMismatchProblemMessages(): void {
-		if (!this.enumValueMatch && this.enumValues) {
-			for (const error of this.problems) {
-				if (error.code === ErrorCode.EnumValueMismatch) {
-					error.message = l10n.t('Value is not accepted. Valid values: {0}.', this.enumValues.map(v => JSON.stringify(v)).join(', '));
-				}
+	public updateEnumMismatchProblemMessages(node: ASTNode, alternatives: ValidationResult[], exclusive: boolean): void {
+		if (!this.problems.length || (!alternatives.length && !this.enumValues)) {
+			return;
+		}
+		const otherProblems = alternatives.map(result => result.enumProblemsByNode());
+		for (const [location, problem] of this.enumProblemsByNode()) {
+			if (!problem) {
+				continue;
+			}
+			if (location === node && !this.enumValueMatch && this.enumValues) {
+				// Keep the existing diagnostic for enum alternatives on the value itself.
+				problem.kind = 'enum';
+				problem.values = this.enumValues.concat(alternatives.flatMap(result => result.enumValueMatch ? [] : result.enumValues ?? []));
+				continue;
+			}
+			const matches = otherProblems.map(problems => problems.get(location));
+			if (matches.length && matches.every(match => match !== undefined)) {
+				problem.mergeAlternatives(matches, exclusive);
 			}
 		}
 	}
@@ -458,6 +523,7 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 		return validate(n.valueNode, schema, validationResult, matchingSchemas, context, schemaStack, schemaRoots);
 	}
 	const node = n;
+	const firstProblem = validationResult.problems.length;
 
 	// Combined schemas and resolved references can enter a resource with another dialect.
 	if (schemaStack.length > 0 && context.schemaDraftOverride === undefined && typeof schema.$schema === 'string') {
@@ -575,6 +641,16 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 			break;
 	}
 
+	if (schema.allOf || (schema.enum && isDefined(schema.const))) {
+		// A passing conjunct can further restrict the values in a failing conjunct's diagnostic.
+		for (let i = firstProblem; i < validationResult.problems.length; i++) {
+			const problem = validationResult.problems[i];
+			if (problem instanceof EnumMismatchProblem) {
+				problem.canMerge = false;
+			}
+		}
+	}
+
 	matchingSchemas.add({ node: node, schema: schema });
 
 	// Pop schema from stack when done
@@ -639,6 +715,7 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 
 		const testAlternatives = (alternatives: JSONSchemaRef[], maxOneMatch: boolean) => {
 			const matches = [];
+			const tied: ValidationResult[] = [];
 
 			const alternativesToTest = _tryDiscriminatorOptimization(alternatives) ?? alternatives;
 
@@ -665,11 +742,12 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 						const compareResult = subValidationResult.compare(bestMatch.validationResult);
 						if (compareResult > 0) {
 							// our node is the best matching so far
+							tied.length = 0;
 							bestMatch = { schema: subSchema, validationResult: subValidationResult, matchingSchemas: subMatchingSchemas };
 						} else if (compareResult === 0) {
 							// there's already a best matching but we are as good
 							bestMatch.matchingSchemas.merge(subMatchingSchemas);
-							bestMatch.validationResult.mergeEnumValues(subValidationResult);
+							tied.push(subValidationResult);
 						}
 					}
 				}
@@ -682,7 +760,7 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 				});
 			}
 			if (bestMatch) {
-				bestMatch.validationResult.updateEnumMismatchProblemMessages();
+				bestMatch.validationResult.updateEnumMismatchProblemMessages(node, tied, maxOneMatch);
 				validationResult.merge(bestMatch.validationResult);
 				matchingSchemas.merge(bestMatch.matchingSchemas);
 			}
@@ -742,27 +820,16 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 			validationResult.enumValues = schema.enum;
 			validationResult.enumValueMatch = enumValueMatch;
 			if (!enumValueMatch) {
-				validationResult.problems.push({
-					location: { offset: node.offset, length: node.length },
-					code: ErrorCode.EnumValueMismatch,
-					message: schema.errorMessage || l10n.t('Value is not accepted. Valid values: {0}.', schema.enum.map(v => JSON.stringify(v)).join(', '))
-				});
+				validationResult.problems.push(new EnumMismatchProblem(node, schema.enum, 'enum', schema.errorMessage));
 			}
 		}
 
 		if (isDefined(schema.const) && enabled('const')) {
-			const val = getNodeValue(node);
-			if (!equals(val, schema.const)) {
-				validationResult.problems.push({
-					location: { offset: node.offset, length: node.length },
-					code: ErrorCode.EnumValueMismatch,
-					message: schema.errorMessage || l10n.t('Value must be {0}.', JSON.stringify(schema.const))
-				});
-				validationResult.enumValueMatch = false;
-			} else {
-				validationResult.enumValueMatch = true;
-			}
 			validationResult.enumValues = [schema.const];
+			validationResult.enumValueMatch = equals(getNodeValue(node), schema.const);
+			if (!validationResult.enumValueMatch) {
+				validationResult.problems.push(new EnumMismatchProblem(node, validationResult.enumValues, 'const', schema.errorMessage));
+			}
 		}
 
 		let deprecationMessage = schema.deprecationMessage;
