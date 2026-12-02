@@ -2017,6 +2017,41 @@ suite('JSON Parser', () => {
 		}
 	});
 
+	test('uniqueItems preserves primitive and structural equality', function () {
+		const schema: JSONSchema = { type: 'array', uniqueItems: true };
+		const cases: [string, boolean][] = [
+			['[null, false, 0, "0", true, 1, "1", {}, []]', false],
+			['[null, false, 0, "0", null]', true],
+			['[false, 0, true, false]', true],
+			['[0, "0", -0]', true],
+			['[1, 1.0]', true],
+			['["__proto__", "constructor", "__proto__"]', true],
+			['[{"a": 1, "b": [2]}, "a", {"b": [2], "a": 1}]', true],
+			['[[1, {"a": 2}], null, [1, {"a": 2}]]', true],
+			['[{"a": 1}, {"a": "1"}, [1], ["1"]]', false]
+		];
+		for (const [content, duplicate] of cases) {
+			const { textDoc, jsonDoc } = toDocument(content);
+			const diagnostics = validate2(jsonDoc, textDoc, schema)!;
+			assert.strictEqual(diagnostics.length, duplicate ? 1 : 0, content);
+			if (duplicate) {
+				assert.strictEqual(diagnostics[0].message, 'Array has duplicate items.');
+				assert.deepStrictEqual(diagnostics[0].range, Range.create(textDoc.positionAt(0), textDoc.positionAt(content.length)));
+			}
+		}
+	});
+
+	test('uniqueItems finds late duplicates in large primitive arrays', function () {
+		const values = Array.from({ length: 16000 }, (_, index) => `entry-${index}`);
+		const schema: JSONSchema = { type: 'array', uniqueItems: true };
+		for (const duplicate of [false, true]) {
+			const content = JSON.stringify(duplicate ? [...values, values[values.length - 1]] : values);
+			const { textDoc, jsonDoc } = toDocument(content);
+			const diagnostics = validate2(jsonDoc, textDoc, schema)!;
+			assert.strictEqual(diagnostics.length, duplicate ? 1 : 0);
+		}
+	});
+
 	test('containsItem', function () {
 
 		const schema: JSONSchema = {

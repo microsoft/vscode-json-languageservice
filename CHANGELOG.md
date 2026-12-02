@@ -1,3 +1,7 @@
+Unreleased
+================
+- Avoid quadratic comparisons when validating `uniqueItems` arrays of primitive values; preserve structural equality checks for objects and arrays.
+
 6.0.0-next.5 / 2026-09-14
 ================
 - Add `LanguageServiceParams.fallbackSchemaProvider` to provide schema URIs when a resource has no explicit or associated schema. Returned schemas are loaded through `schemaRequestService`.
