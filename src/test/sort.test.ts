@@ -1566,4 +1566,33 @@ suite('Sort JSON', () => {
 
         testSort(content, expected, formattingOptions);
     });
+
+    test('sorting keeps the order of duplicate keys', () => {
+        const content = '{"b":"first","a":1,"b":"second","b":"last"}';
+        const expected = [
+            '{',
+            '  "a": 1,',
+            '  "b": "first",',
+            '  "b": "second",',
+            '  "b": "last"',
+            '}'
+        ].join('\n');
+
+        testSort(content, expected, formattingOptions);
+    });
+
+    test('sorting keeps the order of duplicate keys in an object inside an array', () => {
+        const content = '[{"b":"first","a":1,"b":"last"}]';
+        const expected = [
+            '[',
+            '  {',
+            '    "a": 1,',
+            '    "b": "first",',
+            '    "b": "last"',
+            '  }',
+            ']'
+        ].join('\n');
+
+        testSort(content, expected, formattingOptions);
+    });
 });

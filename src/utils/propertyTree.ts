@@ -82,12 +82,12 @@ function binarySearchOnPropertyArray(propertyTreeArray: PropertyTree[], property
     while (m <= n) {
         let k = (n + m) >> 1;
         let cmp = compare_fn(propertyTree, propertyTreeArray[k]);
-        if (cmp > 0) {
+        // Insert after properties with the same name, so duplicate keys keep
+        // their order and the last one still wins once sorted.
+        if (cmp >= 0) {
             m = k + 1;
-        } else if (cmp < 0) {
-            n = k - 1;
         } else {
-            return k;
+            n = k - 1;
         }
     }
     return -m - 1;
