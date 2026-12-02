@@ -1154,12 +1154,20 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 		if (schema.uniqueItems === true && enabled('uniqueItems')) {
 			const values = getNodeValue(node);
 			function hasDuplicates() {
-				for (let i = 0; i < values.length - 1; i++) {
-					const value = values[i];
-					for (let j = i + 1; j < values.length; j++) {
-						if (equals(value, values[j])) {
+				const primitives = new Set<unknown>();
+				const objects: object[] = [];
+				for (const value of values) {
+					if (value !== null && typeof value === 'object') {
+						if (objects.some(other => equals(value, other))) {
 							return true;
 						}
+						objects.push(value);
+					} else if (!Number.isNaN(value)) {
+						// Like equals, Set distinguishes primitive types and treats -0 as 0.
+						if (primitives.has(value)) {
+							return true;
+						}
+						primitives.add(value);
 					}
 				}
 				return false;
