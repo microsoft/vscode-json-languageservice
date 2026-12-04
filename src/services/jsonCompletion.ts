@@ -447,7 +447,7 @@ export class JSONCompletion {
 			const matchingSchemas = doc.getMatchingSchemas(schema.schema, node.offset, valueNode, schema.activeVocabularies);
 			for (const s of matchingSchemas) {
 				if (s.node === node && !s.inverted && s.schema) {
-					if (node.type === 'array' && s.schema.items) {
+					if (node.type === 'array' && (s.schema.items || s.schema.prefixItems)) {
 						let c = collector;
 						if (s.schema.uniqueItems) {
 							const existingValues = new Set<any>();
@@ -465,12 +465,13 @@ export class JSONCompletion {
 								}
 							};
 						}
-						if (Array.isArray(s.schema.items)) {
-							const index = this.findItemAtOffset(node, document, offset);
-							if (index < s.schema.items.length) {
-								this.addSchemaValueCompletions(s.schema.items[index], separatorAfter, c, types);
-							}
-						} else {
+						// 2020-12 `prefixItems` (or the older tuple form of `items`) applies by position,
+						// `items` as a schema applies to all remaining items
+						const tupleItems = s.schema.prefixItems ?? (Array.isArray(s.schema.items) ? s.schema.items : undefined);
+						const tupleItem = tupleItems?.[this.findItemAtOffset(node, document, offset)];
+						if (tupleItem !== undefined) {
+							this.addSchemaValueCompletions(tupleItem, separatorAfter, c, types);
+						} else if (s.schema.items && !Array.isArray(s.schema.items)) {
 							this.addSchemaValueCompletions(s.schema.items, separatorAfter, c, types);
 						}
 					}
