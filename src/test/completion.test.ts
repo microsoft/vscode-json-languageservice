@@ -599,6 +599,44 @@ suite('JSON Completion', () => {
 		});
 	});
 
+	test('Complete array value with schema (prefixItems)', async function () {
+
+		const schema: JSONSchema = {
+			$schema: 'https://json-schema.org/draft/2020-12/schema',
+			type: 'object',
+			properties: {
+				'c': {
+					type: 'array',
+					prefixItems: [
+						{ enum: [1, 2] }, { enum: [3, 4] }
+					],
+					items: { enum: [5, 6] }
+				}
+			}
+		};
+		await testCompletionsFor('{ "c": [ | ] }', schema, {
+			items: [
+				{ label: '1', resultText: '{ "c": [ 1 ] }' },
+				{ label: '2', resultText: '{ "c": [ 2 ] }' },
+				{ label: '5', notAvailable: true }
+			]
+		});
+		await testCompletionsFor('{ "c": [ 1, | ] }', schema, {
+			items: [
+				{ label: '3', resultText: '{ "c": [ 1, 3 ] }' },
+				{ label: '4', resultText: '{ "c": [ 1, 4 ] }' },
+				{ label: '5', notAvailable: true }
+			]
+		});
+		await testCompletionsFor('{ "c": [ 1, 3, | ] }', schema, {
+			items: [
+				{ label: '5', resultText: '{ "c": [ 1, 3, 5 ] }' },
+				{ label: '6', resultText: '{ "c": [ 1, 3, 6 ] }' },
+				{ label: '1', notAvailable: true }
+			]
+		});
+	});
+
 	test('Complete array value with schema 3 (issue #81459)', async function () {
 
 		const schema: JSONSchema = {
