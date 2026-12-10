@@ -884,6 +884,108 @@ suite('JSON Completion', () => {
 		});
 	});
 
+	test('Complete with nested oneOf', async function () {
+		const schema: JSONSchema = {
+			type: 'object',
+			properties: {
+				root: {
+					oneOf: [
+						{ type: 'object', properties: { path1: { type: 'string' } } },
+						{ $ref: '#/definitions/common' }
+					]
+				}
+			},
+			definitions: {
+				common: {
+					oneOf: [
+						{ type: 'object', properties: { path2a: { type: 'string' }, path2b: { type: 'string' } } },
+						{ type: 'object', properties: { path3a: { type: 'string' }, path3b: { type: 'string' } } }
+					]
+				}
+			}
+		};
+		await testCompletionsFor('{ "root": { | } }', schema, {
+			count: 5,
+			items: [
+				{ label: 'path1' },
+				{ label: 'path2a' },
+				{ label: 'path2b' },
+				{ label: 'path3a' },
+				{ label: 'path3b' }
+			]
+		});
+		await testCompletionsFor('{ "root": { "path2a": "hello", | } }', schema, {
+			count: 1,
+			items: [
+				{ label: 'path2b' }
+			]
+		});
+	});
+
+	test('Complete values with nested oneOf', async function () {
+		const schema: JSONSchema = {
+			type: 'object',
+			properties: {
+				root: {
+					oneOf: [
+						{ type: 'object', properties: { path1: { type: 'string' } } },
+						{
+							oneOf: [
+								{ type: 'object', properties: { path2a: { enum: ['x', 'y'] } } },
+								{ type: 'object', properties: { path3a: { type: 'string' } } }
+							]
+						}
+					]
+				}
+			}
+		};
+		await testCompletionsFor('{ "root": { "path2a": | } }', schema, {
+			count: 2,
+			items: [
+				{ label: '"x"' },
+				{ label: '"y"' }
+			]
+		});
+	});
+
+	test('Complete with anyOf and ambiguous nested oneOf', async function () {
+		const schema: JSONSchema = {
+			anyOf: [
+				{ properties: { regular: { type: 'string' } } },
+				{
+					oneOf: [
+						{ properties: { a: { type: 'string' }, nested: { type: 'string' } } },
+						{ properties: { other: { type: 'string' } } }
+					]
+				}
+			]
+		};
+		await testCompletionsFor('{ "a": "", | }', schema, {
+			items: [{ label: 'regular' }, { label: 'nested' }]
+		});
+	});
+
+	test('Complete with ambiguous nested oneOf in if', async function () {
+		const schema: JSONSchema = {
+			if: {
+				oneOf: [
+					{ type: 'object' },
+					{
+						oneOf: [
+							{ properties: { a: { type: 'string' } } },
+							{ properties: { b: { type: 'string' } } }
+						]
+					}
+				]
+			},
+			then: { properties: { thenProp: { type: 'string' } } },
+			else: { properties: { elseProp: { type: 'string' } } }
+		};
+		await testCompletionsFor('{ "a": "", | }', schema, {
+			items: [{ label: 'thenProp' }, { label: 'elseProp', notAvailable: true }]
+		});
+	});
+
 	test('Complete with oneOf and enums', async function () {
 
 		const schema: JSONSchema = {

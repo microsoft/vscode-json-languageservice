@@ -165,6 +165,29 @@ suite('JSON Hover', () => {
 		assert.deepEqual(result.contents, ['Resolved through dynamicRef']);
 	});
 
+	test('Hover ignores alternatives with an ambiguous nested oneOf', async function () {
+		const schema: JSONSchema = {
+			type: 'object',
+			properties: {
+				root: {
+					description: 'Root config',
+					oneOf: [
+						{ type: 'object', properties: { path1: { type: 'string' } } },
+						{
+							description: 'Shared settings',
+							oneOf: [
+								{ type: 'object', properties: { path2a: { type: 'string' } } },
+								{ type: 'object', properties: { path3a: { type: 'string' } } }
+							]
+						}
+					]
+				}
+			}
+		};
+		const result = await testComputeInfo('{ "root": {} }', schema, { line: 0, character: 4 });
+		assert.deepEqual(result.contents, ['Root config']);
+	});
+
 	test('Enum description', async function () {
 		const schema: JSONSchema = {
 			type: 'object',

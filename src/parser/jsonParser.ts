@@ -220,6 +220,7 @@ const schemaDraftFromId: { [id: string]: SchemaDraft } = {
 
 export interface ISchemaCollector {
 	schemas: IApplicableSchema[];
+	readonly includeAmbiguousAlternatives?: boolean;
 	add(schema: IApplicableSchema): void;
 	merge(other: ISchemaCollector): void;
 	include(node: ASTNode): boolean;
@@ -241,7 +242,7 @@ class EvaluationContext implements IEvaluationContext {
 
 class SchemaCollector implements ISchemaCollector {
 	schemas: IApplicableSchema[] = [];
-	constructor(private focusOffset = -1, private exclude?: ASTNode) {
+	constructor(private focusOffset = -1, private exclude?: ASTNode, readonly includeAmbiguousAlternatives = false) {
 	}
 	add(schema: IApplicableSchema) {
 		this.schemas.push(schema);
@@ -253,7 +254,7 @@ class SchemaCollector implements ISchemaCollector {
 		return (this.focusOffset === -1 || contains(node, this.focusOffset)) && (node !== this.exclude);
 	}
 	newSub(): ISchemaCollector {
-		return new SchemaCollector(-1, this.exclude);
+		return new SchemaCollector(-1, this.exclude, this.includeAmbiguousAlternatives);
 	}
 }
 
@@ -267,6 +268,9 @@ class NoOpSchemaCollector implements ISchemaCollector {
 
 	static instance = new NoOpSchemaCollector();
 }
+
+// The "Matches multiple schemas" problems reported for `oneOf`
+const oneOfAmbiguityProblems = new WeakSet<IProblem>();
 
 export class ValidationResult {
 	public problems: IProblem[];
@@ -288,12 +292,12 @@ export class ValidationResult {
 		this.enumValues = undefined;
 	}
 
-	public hasProblems(): boolean {
+	public hasProblems(ignoreOneOfAmbiguity = false): boolean {
 		// A deprecation notice is advisory, not a validation failure. It must not make an
 		// otherwise-valid schema look like a non-match, otherwise a deprecated-but-matching
 		// `anyOf`/`oneOf` alternative loses to a non-matching one (see #304). The deprecation
 		// problem is still reported; it just doesn't count towards match selection here.
-		return this.problems.some(p => p.code !== ErrorCode.Deprecated);
+		return this.problems.some(p => p.code !== ErrorCode.Deprecated && !(ignoreOneOfAmbiguity && oneOfAmbiguityProblems.has(p)));
 	}
 
 	public merge(validationResult: ValidationResult): void {
@@ -334,9 +338,9 @@ export class ValidationResult {
 		validationResult.processedProperties.forEach(p => this.processedProperties.add(p));
 	}
 
-	public compare(other: ValidationResult): number {
-		const hasProblems = this.hasProblems();
-		if (hasProblems !== other.hasProblems()) {
+	public compare(other: ValidationResult, ignoreOneOfAmbiguity = false): number {
+		const hasProblems = this.hasProblems(ignoreOneOfAmbiguity);
+		if (hasProblems !== other.hasProblems(ignoreOneOfAmbiguity)) {
 			return hasProblems ? -1 : 1;
 		}
 		if (this.enumValueMatch !== other.enumValueMatch) {
@@ -413,9 +417,13 @@ export class JSONDocument {
 		return undefined;
 	}
 
-	public getMatchingSchemas(schema: JSONSchema, focusOffset: number = -1, exclude?: ASTNode, activeVocabularies?: Vocabularies): IApplicableSchema[] {
+	/**
+	 * @param includeAmbiguousAlternatives also return the schemas of `anyOf`/`oneOf` alternatives that only fail
+	 * because a nested `oneOf` matches more than one schema, e.g. to offer their properties in completions.
+	 */
+	public getMatchingSchemas(schema: JSONSchema, focusOffset: number = -1, exclude?: ASTNode, activeVocabularies?: Vocabularies, includeAmbiguousAlternatives = false): IApplicableSchema[] {
 		if (this.root && schema) {
-			const matchingSchemas = new SchemaCollector(focusOffset, exclude);
+			const matchingSchemas = new SchemaCollector(focusOffset, exclude, includeAmbiguousAlternatives);
 			const { explicitDraft, effectiveDraft } = resolveDrafts(schema);
 			const context = new EvaluationContext(effectiveDraft, activeVocabularies, explicitDraft);
 			const schemaStack: JSONSchema[] = [];
@@ -644,6 +652,9 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 
 			// remember the best match that is used for error messages
 			let bestMatch: { schema: JSONSchema; validationResult: ValidationResult; matchingSchemas: ISchemaCollector; } | undefined = undefined;
+			// if requested (for completion), the schemas are collected from the best match found when alternatives that only fail
+			// because a nested `oneOf` matches more than one schema count as valid. Validation still uses `bestMatch`.
+			let bestCollected: { validationResult: ValidationResult; schemas: IApplicableSchema[]; } | undefined = undefined;
 			for (const subSchemaRef of alternativesToTest) {
 				const subSchema = asSchema(subSchemaRef);
 				const subValidationResult = new ValidationResult();
@@ -651,6 +662,22 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 				validate(node, subSchema, subValidationResult, subMatchingSchemas, context, schemaStack, schemaRoots);
 				if (!subValidationResult.hasProblems()) {
 					matches.push(subSchema);
+				}
+				if (matchingSchemas.includeAmbiguousAlternatives) {
+					// copy, as the schemas of other alternatives can be merged into `subMatchingSchemas` below
+					const schemas = subMatchingSchemas.schemas.slice();
+					if (!bestCollected) {
+						bestCollected = { validationResult: subValidationResult, schemas };
+					} else if (!maxOneMatch && !subValidationResult.hasProblems(true) && !bestCollected.validationResult.hasProblems(true)) {
+						bestCollected.schemas.push(...schemas);
+					} else {
+						const compareResult = subValidationResult.compare(bestCollected.validationResult, true);
+						if (compareResult > 0) {
+							bestCollected = { validationResult: subValidationResult, schemas };
+						} else if (compareResult === 0) {
+							bestCollected.schemas.push(...schemas);
+						}
+					}
 				}
 				if (!bestMatch) {
 					bestMatch = { schema: subSchema, validationResult: subValidationResult, matchingSchemas: subMatchingSchemas };
@@ -676,15 +703,23 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 			}
 
 			if (matches.length > 1 && maxOneMatch) {
-				validationResult.problems.push({
+				const problem: IProblem = {
 					location: { offset: node.offset, length: 1 },
 					message: l10n.t("Matches multiple schemas when only one must validate.")
-				});
+				};
+				oneOfAmbiguityProblems.add(problem);
+				validationResult.problems.push(problem);
 			}
 			if (bestMatch) {
 				bestMatch.validationResult.updateEnumMismatchProblemMessages();
 				validationResult.merge(bestMatch.validationResult);
-				matchingSchemas.merge(bestMatch.matchingSchemas);
+				if (bestCollected) {
+					for (const s of bestCollected.schemas) {
+						matchingSchemas.add(s);
+					}
+				} else {
+					matchingSchemas.merge(bestMatch.matchingSchemas);
+				}
 			}
 			return matches.length;
 		};
