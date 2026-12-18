@@ -9,11 +9,10 @@ import { format } from './format.js';
 import { PropertyTree, Container } from './propertyTree.js';
 
 export function sort(documentToSort: TextDocument, formattingOptions: SortOptions): TextEdit[] {
-    const options: FormattingOptions = {
-        ...formattingOptions,
-        keepLines: false, // keepLines must be false so that the properties are on separate lines for the sorting
-    };
-    const formattedJsonString: string = TextDocument.applyEdits(documentToSort, format(documentToSort, options, undefined));
+    const options: FormattingOptions = { ...formattingOptions, keepLines: false };
+    // Sorting moves whole lines, so keep properties on separate lines until the final formatting pass.
+    const initialEdits = format(documentToSort, { ...options, compact: false }, undefined);
+    const formattedJsonString = TextDocument.applyEdits(documentToSort, initialEdits);
     const formattedJsonDocument = TextDocument.create('test://test.json', 'json', 0, formattedJsonString);
     const jsonPropertyTree: PropertyTree = findJsoncPropertyTree(formattedJsonDocument);
     const sortedJsonDocument = sortJsoncDocument(formattedJsonDocument, jsonPropertyTree);

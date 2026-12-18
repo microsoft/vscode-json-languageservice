@@ -15,6 +15,20 @@ suite('Sort JSON', () => {
         assert.equal(sorted, expected);
     }
 
+    test('sorting moves the comma between compact properties', () => {
+        const content = '{"z":{"b":1},"a":[{"c":2}]}';
+        const expected = [
+            '{',
+            '  "a": [ { "c": 2 } ],',
+            '  "z": { "b": 1 }',
+            '}'
+        ].join('\n');
+        const options = { ...formattingOptions, compact: true };
+
+        testSort(content, expected, options);
+        testSort(expected, expected, options);
+    });
+
     test('sorting nested containers with trailing commas', () => {
         const content = '{"launch":{"configurations":[{"args":["exec"],}],}}';
         const expected = [
