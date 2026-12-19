@@ -89,6 +89,7 @@ class EnumMismatchProblem implements IProblem {
 				originalSize = values.size;
 			} else if (exclusive && values.size < previousSize + problem.values.length) {
 				// A shared value can itself fail oneOf.
+				this.canMerge = false;
 				return;
 			}
 		}
@@ -380,6 +381,9 @@ export class ValidationResult {
 			const matches = otherProblems.map(problems => problems.get(location));
 			if (matches.length && matches.every(match => match !== undefined)) {
 				problem.mergeAlternatives(matches, exclusive);
+			} else if (matches.length) {
+				// Do not pass a partial list up when a tied branch has no mergeable enum here.
+				problem.canMerge = false;
 			}
 		}
 	}

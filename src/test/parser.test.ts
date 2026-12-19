@@ -2968,6 +2968,28 @@ suite('JSON Parser', () => {
 		assert.deepStrictEqual(validate(text, { oneOf: [first, second, overlapping] })!.map(p => p.message), ['Value must be "rectangle".']);
 	});
 
+	test('does not merge a partial oneOf property diagnostic into enclosing alternatives', () => {
+		const text = '{"shape":"?"}';
+		const branch = (...values: string[]): JSONSchema => ({ properties: { shape: { enum: values } } });
+		const choices = [branch('triangle', 'circle'), branch('circle', 'rectangle')];
+		const overlap = { oneOf: choices };
+		const square = branch('square');
+		const messages = (schema: JSONSchema) => validate(text, schema)!.map(p => p.message);
+		const selected = messages(square);
+		const partial = messages(choices[0]);
+		for (const wrap of [(items: JSONSchema[]) => ({ anyOf: items }), (items: JSONSchema[]) => ({ oneOf: items })]) {
+			assert.deepStrictEqual(messages(wrap([square, overlap])), selected);
+			const mixed = { oneOf: [choices[0], { properties: { shape: { pattern: '^HELLO$' } } }, choices[1]] };
+			assert.deepStrictEqual(messages(wrap([square, mixed])), selected);
+			assert.deepStrictEqual(messages(wrap([mixed, square])), partial);
+			assert.deepStrictEqual(messages(wrap([overlap, square])), partial);
+			assert.deepStrictEqual(messages(wrap([branch('oval'), wrap([square, overlap])])), messages(branch('oval')));
+			assert.deepStrictEqual(messages(wrap([square, { anyOf: choices }])), [
+				'Value does not match the values declared in the schema alternatives ("square", "triangle", "circle", "rectangle").'
+			]);
+		}
+	});
+
 	test('validate DocumentLanguageSettings: trailingCommas', async function () {
 		const { textDoc, jsonDoc } = toDocument('{ "pages": [  "pages/index", "pages/log", ] }');
 
