@@ -422,6 +422,40 @@ suite('JSON Completion', () => {
 		});
 	});
 
+	test('Complete only string property names from mixed enums', async function () {
+		const schema: JSONSchema = {
+			propertyNames: {
+				enum: [null, 'name', 42],
+				enumDescriptions: ['Ignored', 'Display name', 'Ignored'],
+				enumSortTexts: ['3', '2', '1']
+			}
+		};
+		await testCompletionsFor('{|}', schema, {
+			count: 1,
+			items: [{ label: 'name', documentation: 'Display name', sortText: '2', resultText: '{"name": $1}' }]
+		});
+	});
+
+	test('Ignore non-string property name examples', async function () {
+		await testCompletionsFor('{|}', { propertyNames: { examples: [false, 'name', {}] } }, {
+			count: 1,
+			items: [{ label: 'name', resultText: '{"name": $1}' }]
+		});
+	});
+
+	test('Complete an empty string property name but not a numeric const', async function () {
+		const schema: JSONSchema = {
+			anyOf: [
+				{ propertyNames: { const: 42 } },
+				{ propertyNames: { const: '' } }
+			]
+		};
+		await testCompletionsFor('{|}', schema, {
+			count: 1,
+			items: [{ label: '', resultText: '{"": $1}' }]
+		});
+	});
+
 	test('Complete value with schema', async function () {
 
 		const schema: JSONSchema = {

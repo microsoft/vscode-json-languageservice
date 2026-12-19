@@ -250,7 +250,10 @@ export class JSONCompletion {
 				}
 				const schemaPropertyNames = s.schema.propertyNames;
 				if (typeof schemaPropertyNames === 'object' && !schemaPropertyNames.deprecationMessage && !schemaPropertyNames.doNotSuggest) {
-					const propertyNameCompletionItem = (name: string, documentation: string | MarkupContent | undefined, detail: string | undefined, sortText: string | undefined) => {
+					const propertyNameCompletionItem = (name: unknown, documentation: string | MarkupContent | undefined, detail: string | undefined, sortText: string | undefined) => {
+						if (typeof name !== 'string') {
+							return;
+						}
 						const proposal: JSONCompletionItem = {
 							kind: CompletionItemKind.Property,
 							label: name,
@@ -287,7 +290,7 @@ export class JSONCompletion {
 							propertyNameCompletionItem(schemaPropertyNames.examples[i], undefined, undefined, undefined);
 						}
 					}
-					if (schemaPropertyNames.const) {
+					if (isDefined(schemaPropertyNames.const)) {
 						propertyNameCompletionItem(schemaPropertyNames.const, undefined, schemaPropertyNames.completionDetail, schemaPropertyNames.suggestSortText);
 					}
 				}
