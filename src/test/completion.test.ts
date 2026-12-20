@@ -1121,13 +1121,46 @@ suite('JSON Completion', () => {
 
 		await testCompletionsFor('{ "prop": | }', schema, {
 			items: [
-				{ label: '"a"', resultText: '{ "prop": "a" }' },
+				{ label: '"a"', labelDetails: { description: 'Example value' }, resultText: '{ "prop": "a" }' },
 				{ label: '"b"', resultText: '{ "prop": "b" }' },
 				{ label: '"c"', resultText: '{ "prop": "c" }' }
 			],
 			count: 3
 		});
 
+	});
+
+	test('Only mark examples that are not proposed by other schemas', async function () {
+		const schema: JSONSchema = {
+			properties: {
+				prop: {
+					allOf: [
+						{ examples: ['a', 'b', 'c', 'd'] },
+						{ enum: ['a', 'b'], enumDetails: ['Enum detail'], default: 'c' }
+					]
+				}
+			}
+		};
+		await testCompletionsFor('{ "prop": | }', schema, {
+			count: 4,
+			items: [
+				{ label: '"a"', detail: 'Enum detail' },
+				{ label: '"c"', detail: 'Default value' },
+				{ label: '"d"', detail: 'Example value', resultText: '{ "prop": "d" }' }
+			]
+		}, {});
+	});
+
+	test('Mark only the remaining examples for unique array items', async function () {
+		const schema: JSONSchema = {
+			type: 'array',
+			uniqueItems: true,
+			items: { examples: [1, 2] }
+		};
+		await testCompletionsFor('[1, |]', schema, {
+			count: 1,
+			items: [{ label: '2', labelDetails: { description: 'Example value' }, resultText: '[1, 2]' }]
+		});
 	});
 
 	test('Const', async function () {
