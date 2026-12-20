@@ -946,6 +946,26 @@ suite('JSON Parser', () => {
 		assert.strictEqual(semanticErrors!.length, 1, "duration - empty string");
 		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
 
+		semanticErrors = validate('{"duration":"P1W2D"}', schemaWithDuration);
+		assert.strictEqual(semanticErrors!.length, 1, "duration - weeks combined with days");
+		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
+
+		semanticErrors = validate('{"duration":"P1Y2W"}', schemaWithDuration);
+		assert.strictEqual(semanticErrors!.length, 1, "duration - weeks combined with years");
+		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
+
+		semanticErrors = validate('{"duration":"P1WT1H"}', schemaWithDuration);
+		assert.strictEqual(semanticErrors!.length, 1, "duration - weeks combined with time");
+		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
+
+		semanticErrors = validate('{"duration":"P1Y2D"}', schemaWithDuration);
+		assert.strictEqual(semanticErrors!.length, 1, "duration - years and days without months");
+		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
+
+		semanticErrors = validate('{"duration":"PT1H2S"}', schemaWithDuration);
+		assert.strictEqual(semanticErrors!.length, 1, "duration - hours and seconds without minutes");
+		assert.strictEqual(semanticErrors![0].message, 'String is not an ISO 8601 duration.');
+
 		const schemaWithUUID = {
 			type: 'object',
 			properties: {
