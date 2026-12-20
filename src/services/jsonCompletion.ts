@@ -23,6 +23,10 @@ import * as l10n from '@vscode/l10n';
 const valueCommitCharacters = [',', '}', ']'];
 const propertyCommitCharacters = [':'];
 
+interface ValueCollector extends CompletionsCollector {
+	add(suggestion: JSONCompletionItem, source?: 'example'): void;
+}
+
 export class JSONCompletion {
 
 	private supportsMarkdown: boolean | undefined;
@@ -87,8 +91,10 @@ export class JSONCompletion {
 		const supportsCommitCharacters = false; //this.doesSupportsCommitCharacters(); disabled for now, waiting for new API: https://github.com/microsoft/vscode/issues/42544
 
 		const proposed = new Map<string, CompletionItem>();
-		const collector: CompletionsCollector = {
-			add: (suggestion: JSONCompletionItem) => {
+		// An example may also be proposed by an enum, a default or another schema.
+		const examples = new Set<CompletionItem>();
+		const collector: ValueCollector = {
+			add: (suggestion, source) => {
 				const label = suggestion.label;
 				const existing = proposed.get(label);
 				if (!existing) {
@@ -99,7 +105,13 @@ export class JSONCompletion {
 					suggestion.label = label.replace(/[\n]/g, '↵');
 					proposed.set(label, suggestion);
 					result.items.push(suggestion);
+					if (source === 'example') {
+						examples.add(suggestion);
+					}
 				} else {
+					if (source !== 'example') {
+						examples.delete(existing);
+					}
 					if (!existing.documentation) {
 						existing.documentation = suggestion.documentation;
 					}
@@ -209,6 +221,9 @@ export class JSONCompletion {
 					}
 					const separatorAfter = this.evaluateSeparatorAfter(document, offsetForSeparator);
 					this.addFillerValueCompletions(types, separatorAfter, collector);
+				}
+				for (const item of examples) {
+					this.setValueDescription(item, l10n.t('Example value'));
 				}
 				return result;
 			});
@@ -416,7 +431,7 @@ export class JSONCompletion {
 	}
 
 
-	private getValueCompletions(schema: SchemaService.ResolvedSchema, doc: Parser.JSONDocument, node: ASTNode | undefined, offset: number, document: TextDocument, collector: CompletionsCollector, types: { [type: string]: boolean }): void {
+	private getValueCompletions(schema: SchemaService.ResolvedSchema, doc: Parser.JSONDocument, node: ASTNode | undefined, offset: number, document: TextDocument, collector: ValueCollector, types: { [type: string]: boolean }): void {
 		let offsetForSeparator = offset;
 		let parentKey: string | undefined = undefined;
 		let valueNode: ASTNode | undefined = undefined;
@@ -458,9 +473,9 @@ export class JSONCompletion {
 							});
 							c = {
 								...collector,
-								add(suggestion: JSONCompletionItem) {
+								add(suggestion, source) {
 									if (!existingValues.has(suggestion.label)) {
-										collector.add(suggestion);
+										collector.add(suggestion, source);
 									}
 								}
 							};
@@ -543,7 +558,7 @@ export class JSONCompletion {
 		}
 	}
 
-	private addSchemaValueCompletions(schema: JSONSchemaRef, separatorAfter: string, collector: CompletionsCollector, types: { [type: string]: boolean }): void {
+	private addSchemaValueCompletions(schema: JSONSchemaRef, separatorAfter: string, collector: ValueCollector, types: { [type: string]: boolean }): void {
 		if (typeof schema === 'object') {
 			this.addEnumValueCompletions(schema, separatorAfter, collector);
 			this.addDefaultValueCompletions(schema, separatorAfter, collector);
@@ -560,7 +575,15 @@ export class JSONCompletion {
 		}
 	}
 
-	private addDefaultValueCompletions(schema: JSONSchema, separatorAfter: string, collector: CompletionsCollector, arrayDepth = 0): void {
+	private setValueDescription(item: CompletionItem, description: string): void {
+		if (this.doesSupportsLabelDetails()) {
+			item.labelDetails = { description };
+		} else {
+			item.detail = description;
+		}
+	}
+
+	private addDefaultValueCompletions(schema: JSONSchema, separatorAfter: string, collector: ValueCollector, arrayDepth = 0): void {
 		let hasProposals = false;
 		if (isDefined(schema.default)) {
 			let type = schema.type;
@@ -575,11 +598,7 @@ export class JSONCompletion {
 				insertText: this.getInsertTextForValue(value, separatorAfter),
 				insertTextFormat: InsertTextFormat.Snippet
 			};
-			if (this.doesSupportsLabelDetails()) {
-				completionItem.labelDetails = { description: l10n.t('Default value') };
-			} else {
-				completionItem.detail = l10n.t('Default value');
-			}
+			this.setValueDescription(completionItem, l10n.t('Default value'));
 			collector.add(completionItem);
 			hasProposals = true;
 		}
@@ -596,7 +615,7 @@ export class JSONCompletion {
 					label: this.getLabelForValue(value),
 					insertText: this.getInsertTextForValue(value, separatorAfter),
 					insertTextFormat: InsertTextFormat.Snippet
-				});
+				}, 'example');
 				hasProposals = true;
 			});
 		}
