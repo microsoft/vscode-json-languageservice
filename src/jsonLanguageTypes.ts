@@ -328,6 +328,12 @@ export interface ClientCapabilities {
 				commitCharactersSupport?: boolean;
 
 				/**
+				 * When explicitly false, completions that can be inserted verbatim
+				 * without interpreting snippet syntax use plain text.
+				 */
+				snippetSupport?: boolean;
+
+				/**
 				 * The client has support for completion item label
 				 * details (see also `CompletionItemLabelDetails`).
 				 */

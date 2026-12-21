@@ -92,7 +92,7 @@ export class JSONCompletion {
 				const label = suggestion.label;
 				const existing = proposed.get(label);
 				if (!existing) {
-					suggestion.textEdit = TextEdit.replace(overwriteRange, suggestion.insertText);
+					suggestion = this.withCompletionTextEdit(suggestion, overwriteRange);
 					if (supportsCommitCharacters) {
 						suggestion.commitCharacters = suggestion.kind === CompletionItemKind.Property ? propertyCommitCharacters : valueCommitCharacters;
 					}
@@ -213,6 +213,19 @@ export class JSONCompletion {
 				return result;
 			});
 		});
+	}
+
+	private withCompletionTextEdit(suggestion: JSONCompletionItem, range: Range): JSONCompletionItem {
+		const textEdit = TextEdit.replace(range, suggestion.insertText);
+		if (this.clientCapabilities.textDocument?.completion?.completionItem?.snippetSupport === false) {
+			// A dollar can introduce snippet syntax, and a backslash can escape it.
+			if (suggestion.insertTextFormat === InsertTextFormat.Snippet && !/[$\\]/.test(textEdit.newText)) {
+				// Contributions can reuse the same suggestion across clients.
+				return { ...suggestion, textEdit, insertTextFormat: InsertTextFormat.PlainText };
+			}
+		}
+		suggestion.textEdit = textEdit;
+		return suggestion;
 	}
 
 	private getPropertyCompletions(schema: SchemaService.ResolvedSchema, doc: Parser.JSONDocument, node: ASTNode, addValue: boolean, separatorAfter: string, collector: CompletionsCollector): void {
