@@ -3755,6 +3755,98 @@ suite('JSON Parser', () => {
 		assert.ok(endTime - startTime < 100, "Validation took too long! Exponential scaling detected.");
 	});
 
+	test('grouped alternatives do not revalidate nested expressions (#92)', async function () {
+		const operation = (name: string): JSONSchema => ({
+			type: 'array',
+			items: [{ const: name }],
+			additionalItems: { $ref: '#' }
+		});
+		const schema: JSONSchema = {
+			$schema: 'http://json-schema.org/draft-07/schema#',
+			oneOf: [
+				{ oneOf: [operation('and'), operation('or')] },
+				{ anyOf: [operation('sum'), operation('product')] }
+			]
+		};
+
+		// Count visits to the innermost operator instead of relying on a timing threshold.
+		const countReads = async (text: string) => {
+			const { textDoc, jsonDoc } = toDocument(text);
+			const leaf = jsonDoc.getNodeFromOffset(text.indexOf('sum'))!;
+			const value = leaf.value;
+			let reads = 0;
+			Object.defineProperty(leaf, 'value', {
+				get() {
+					reads++;
+					return value;
+				}
+			});
+
+			const ls = getLanguageService({});
+			assert.deepStrictEqual(await ls.doValidation(textDoc, jsonDoc, undefined, schema), []);
+			const validation = reads;
+			reads = 0;
+			const matches = await ls.getMatchingSchemas(textDoc, jsonDoc, schema);
+			assert.ok(matches.some(match => match.node === leaf && match.schema.const === 'sum'));
+			return { validation, matching: reads };
+		};
+
+		const single = await countReads('["sum"]');
+		const nested = await countReads('["and", ["or", ["and", ["or", ["sum"]]]]]');
+		assert.deepStrictEqual(nested, single);
+	});
+
+	test('grouped discriminators preserve the original oneOf and anyOf boundaries', function () {
+		const tag = (name: string): JSONSchema => ({ properties: { kind: { const: name } } });
+		const schema: JSONSchema = {
+			oneOf: [
+				{ anyOf: [tag('a'), { properties: { kind: { enum: ['a', 'b'] } } }], required: ['value'] },
+				{ oneOf: [tag('b'), tag('c')] }
+			]
+		};
+
+		assert.deepStrictEqual(validate('{"kind":"a","value":1}', schema), []);
+		assert.ok(validate('{"kind":"a"}', schema)!.length > 0);
+		assert.ok(validate('{"kind":"b","value":1}', schema)!.length > 0);
+		assert.deepStrictEqual(validate('{"kind":"c"}', schema), []);
+		assert.ok(validate('{"kind":"unknown"}', schema)!.length > 0);
+	});
+
+	test('grouped alternatives use the same value as object validation for duplicate keys', function () {
+		const group = (kind: string): JSONSchema => ({ anyOf: [{ properties: { kind: { const: kind } } }] });
+		const schema: JSONSchema = { oneOf: [group('a'), group('b')] };
+		// Duplicate keys already produce a syntax warning. The last value is valid.
+		assert.deepStrictEqual(validate('{"kind":"a","kind":"b"}', schema), []);
+	});
+
+	test('grouped alternatives without a shared discriminator remain eligible', function () {
+		const schema: JSONSchema = {
+			oneOf: [
+				{ anyOf: [{ properties: { kind: { const: 'a' } } }] },
+				{ anyOf: [{ properties: { kind: { const: 'b' } } }, { required: ['value'] }] }
+			]
+		};
+		assert.ok(validate('{"kind":"a","value":1}', schema)!.length > 0);
+	});
+
+	test('grouped alternatives ignore tuple keywords from other drafts', function () {
+		const group = (name: string): JSONSchema => ({ anyOf: [{ prefixItems: [{ const: name }] }] });
+		const schema: JSONSchema = { oneOf: [group('a'), group('b')] };
+		const { textDoc, jsonDoc } = toDocument('["a"]');
+		assert.deepStrictEqual(validate2(jsonDoc, textDoc, schema, SchemaDraft.v2020_12), []);
+		// Both groups match in draft-07, where prefixItems has no effect.
+		assertInMessage(validate2(jsonDoc, textDoc, schema, SchemaDraft.v7)![0].message, 'multiple schemas');
+	});
+
+	test('grouped alternatives ignore discriminators disabled by the vocabulary', function () {
+		const group = (name: string): JSONSchema => ({ anyOf: [{ properties: { kind: { const: name } } }] });
+		const schema: JSONSchema = { oneOf: [group('a'), group('b')] };
+		const { textDoc, jsonDoc } = toDocument('{"kind":"a"}');
+		const vocabularies = new Map([['https://json-schema.org/draft/2020-12/vocab/applicator', true]]);
+		const errors = jsonDoc.validate(textDoc, schema, undefined, SchemaDraft.v2020_12, vocabularies);
+		assertInMessage(errors![0].message, 'multiple schemas');
+	});
+
 	test('$recursiveRef without $recursiveAnchor works like $ref', function () {
 		// $recursiveRef without $recursiveAnchor should behave like a regular $ref
 		const schema: JSONSchema = {
