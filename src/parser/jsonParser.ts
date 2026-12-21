@@ -640,7 +640,9 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 		const testAlternatives = (alternatives: JSONSchemaRef[], maxOneMatch: boolean) => {
 			const matches = [];
 
-			const alternativesToTest = _tryDiscriminatorOptimization(alternatives) ?? alternatives;
+			const alternativesToTest = _tryDiscriminatorOptimization(alternatives)
+				?? _tryGroupedDiscriminatorOptimization(alternatives)
+				?? alternatives;
 
 			// remember the best match that is used for error messages
 			let bestMatch: { schema: JSONSchema; validationResult: ValidationResult; matchingSchemas: ISchemaCollector; } | undefined = undefined;
@@ -779,7 +781,47 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 		}
 	}
 
-	function _tryDiscriminatorOptimization(alternatives: JSONSchemaRef[]): JSONSchemaRef[] | undefined {
+	function _tryGroupedDiscriminatorOptimization(alternatives: JSONSchemaRef[]): JSONSchemaRef[] | undefined {
+		if (alternatives.length < 2 || (node.type !== 'object' && node.type !== 'array') || context.activeVocabularies) {
+			return undefined;
+		}
+
+		// Recursive expression schemas often group operators by category. A group with no
+		// matching operator would otherwise validate the whole subtree for every operator.
+		const groups: JSONSchemaRef[][] = [];
+		const usePrefixItems = context.schemaDraft >= SchemaDraft.v2020_12;
+		for (const alternative of alternatives) {
+			if (isBoolean(alternative) || alternative.$schema) {
+				return undefined;
+			}
+			const group = alternative.oneOf ?? alternative.anyOf;
+			if (!Array.isArray(group) || group.length === 0) {
+				return undefined;
+			}
+			for (const member of group) {
+				// Only use discriminators from the same dialect and its active tuple keyword.
+				if (isBoolean(member) || member.$schema) {
+					return undefined;
+				}
+				if (node.type === 'array' && usePrefixItems !== (member.prefixItems !== undefined)) {
+					return undefined;
+				}
+			}
+			groups.push(group);
+		}
+
+		// Flatten only for discriminator lookup. Validate original groups, including
+		// their sibling constraints and their own oneOf/anyOf match counts.
+		// Use the same exclusions as validation of the groups, e.g. the value being edited.
+		const matching = _tryDiscriminatorOptimization(groups.flat(), matchingSchemas.newSub());
+		if (!matching) {
+			return undefined;
+		}
+		const selected = new Set(matching);
+		return alternatives.filter((_, index) => groups[index].some(member => selected.has(member)));
+	}
+
+	function _tryDiscriminatorOptimization(alternatives: JSONSchemaRef[], collector: ISchemaCollector = NoOpSchemaCollector.instance): JSONSchemaRef[] | undefined {
 		if (alternatives.length < 2) {
 			return undefined;
 		}
@@ -837,14 +879,21 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 			return undefined;
 		};
 
+		const getStringValue = (item: ASTNode | undefined) => item?.type === 'string' && collector.include(item) ? item.value : undefined;
 		if (node.type === 'object' && node.properties?.length) {
 			const constMap = buildConstMap((schema) =>
 				schema.properties ? Object.entries(schema.properties).map(([k, v]) => [k, asSchema(v)]) : undefined
 			);
 			if (constMap) {
 				return findDiscriminator(constMap, (propName) => {
-					const prop = node.properties.find(p => p.keyNode.value === propName);
-					return prop?.valueNode?.type === 'string' ? prop.valueNode.value : undefined;
+					// Object validation uses the last value if a key occurs more than once.
+					for (let i = node.properties.length - 1; i >= 0; i--) {
+						const prop = node.properties[i];
+						if (prop.keyNode.value === propName) {
+							return getStringValue(prop.valueNode);
+						}
+					}
+					return undefined;
 				});
 			}
 		} else if (node.type === 'array' && node.items?.length) {
@@ -853,10 +902,7 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 				return itemSchemas ? itemSchemas.map((item, idx) => [idx, asSchema(item)]) : undefined;
 			});
 			if (constMap) {
-				return findDiscriminator(constMap, (itemIndex) => {
-					const item = node.items[itemIndex as number];
-					return item?.type === 'string' ? item.value : undefined;
-				});
+				return findDiscriminator(constMap, itemIndex => getStringValue(node.items[itemIndex as number]));
 			}
 		}
 		return undefined;

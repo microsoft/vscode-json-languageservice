@@ -1537,6 +1537,17 @@ suite('JSON Completion', () => {
 		});
 	});
 
+	test('grouped alternatives ignore the discriminator being completed', async function () {
+		const group = (kind: string, type: string): JSONSchema => ({
+			anyOf: [{ properties: { kind: { enum: [kind] }, value: { type } } }]
+		});
+		const schema: JSONSchema = { anyOf: [group('sum', 'number'), group('text', 'string')] };
+		await testCompletionsFor('{"kind":"sum|","value":"word"}', schema, {
+			count: 1,
+			items: [{ label: '"text"' }]
+		});
+	});
+
 	test('Property with values', async function () {
 		const schema: JSONSchema = {
 			type: 'object',
