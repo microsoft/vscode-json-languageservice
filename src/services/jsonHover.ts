@@ -50,16 +50,7 @@ export class JSONHover {
 			return result;
 		};
 
-		const location = Parser.getNodePath(node);
-		for (let i = this.contributions.length - 1; i >= 0; i--) {
-			const contribution = this.contributions[i];
-			const promise = contribution.getInfoContribution(document.uri, location);
-			if (promise) {
-				return promise.then(htmlContent => createHover(htmlContent));
-			}
-		}
-
-		return this.schemaService.getSchemaForResource(document.uri, doc).then((schema) => {
+		const getSchemaHover = () => this.schemaService.getSchemaForResource(document.uri, doc).then((schema) => {
 			if (!schema) {
 				return null
 			}
@@ -106,6 +97,16 @@ export class JSONHover {
 			}
 			return createHover([result]);
 		});
+
+		const location = Parser.getNodePath(node);
+		const getHover = (i: number): PromiseLike<Hover | null> => {
+			if (i < 0) {
+				return getSchemaHover();
+			}
+			const promise = this.contributions[i].getInfoContribution(document.uri, location);
+			return promise ? promise.then(contents => contents ? createHover(contents) : getHover(i - 1)) : getHover(i - 1);
+		};
+		return getHover(this.contributions.length - 1);
 	}
 }
 
