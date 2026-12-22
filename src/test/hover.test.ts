@@ -6,7 +6,7 @@
 import * as assert from 'assert';
 import { suite, test } from 'node:test';
 
-import { Hover, Position, TextDocument, getLanguageService, JSONSchema, LanguageServiceParams } from '../jsonLanguageService.js';
+import { Hover, Position, TextDocument, getLanguageService, JSONPath, JSONSchema, LanguageServiceParams } from '../jsonLanguageService.js';
 
 suite('JSON Hover', () => {
 
@@ -277,5 +277,32 @@ suite('JSON Hover', () => {
 		result = await testComputeInfo('{ "prop1": [ 1, false ] }', {}, { line: 0, character: 13 }, serviceParams);
 		assert.deepEqual(result.contents, ['test://test.json: prop1/0']);
 
+	});
+
+	test('Contributions without description', async function () {
+		const contribution = (contents: { [property: string]: string[] | undefined }) => ({
+			async getInfoContribution(uri: string, location: JSONPath) { return contents[location[0]]; },
+			async collectDefaultCompletions() { },
+			async collectPropertyCompletions() { },
+			async collectValueCompletions() { }
+		});
+		const serviceParams: LanguageServiceParams = {
+			contributions: [
+				contribution({ prop1: ['first'], prop2: ['first'] }),
+				contribution({ prop1: ['second'] }),
+				{ ...contribution({}), getInfoContribution: () => undefined as any }
+			]
+		};
+		const content = '{ "prop1": 1, "prop2": 2, "prop3": 3 }';
+		const schema: JSONSchema = { properties: { prop3: { description: 'schema' } } };
+
+		let result = await testComputeInfo(content, schema, { line: 0, character: 3 }, serviceParams);
+		assert.deepEqual(result.contents, ['second']);
+
+		result = await testComputeInfo(content, schema, { line: 0, character: 15 }, serviceParams);
+		assert.deepEqual(result.contents, ['first']);
+
+		result = await testComputeInfo(content, schema, { line: 0, character: 27 }, serviceParams);
+		assert.deepEqual(result.contents, ['schema']);
 	});
 });

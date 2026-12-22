@@ -5,7 +5,7 @@
 import { MarkedString, CompletionItem } from './jsonLanguageService.js';
 
 export interface JSONWorkerContribution {
-	getInfoContribution(uri: string, location: JSONPath): PromiseLike<MarkedString[]>;
+	getInfoContribution(uri: string, location: JSONPath): PromiseLike<MarkedString[] | undefined>;
 	collectPropertyCompletions(uri: string, location: JSONPath, currentWord: string, addValue: boolean, isLast: boolean, result: CompletionsCollector): PromiseLike<any>;
 	collectValueCompletions(uri: string, location: JSONPath, propertyKey: string, result: CompletionsCollector): PromiseLike<any>;
 	collectDefaultCompletions(uri: string, result: CompletionsCollector): PromiseLike<any>;
