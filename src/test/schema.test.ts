@@ -154,6 +154,157 @@ suite('JSON Schema', () => {
 		assert.ok(secondRequestedBeforeFirstResolved, 'Expected sibling external schemas to be requested concurrently');
 	});
 
+	suite('Concurrent schema resolution', () => {
+		for (const referenceKind of ['document', 'standalone', 'anchor', 'encoded anchor', 'embedded']) {
+			for (const failNestedRequest of [false, true]) {
+				test(`${referenceKind} references wait for nested ${failNestedRequest ? 'failure' : 'completion'}`, async function () {
+					const sharedUri = 'https://example.com/shared.json';
+					const nestedUri = 'https://example.com/nested.json';
+					const embeddedUri = 'https://example.com/embedded.json';
+					const payload: JSONSchema = { type: 'object', properties: { value: { $ref: nestedUri } } };
+					let sharedSchema = payload;
+					let reference = sharedUri;
+					if (referenceKind === 'anchor' || referenceKind === 'encoded anchor' || referenceKind === 'embedded') {
+						sharedSchema = { $defs: { payload } };
+						if (referenceKind === 'anchor' || referenceKind === 'encoded anchor') {
+							payload.$anchor = 'payload';
+							reference += referenceKind === 'encoded anchor' ? '#pay%6Coad' : '#payload';
+						} else {
+							payload.$id = embeddedUri;
+							reference += '#/$defs/payload';
+						}
+					}
+					let finishNested!: (value: string) => void;
+					let failNested!: (reason: Error) => void;
+					let signalNested!: () => void;
+					const nestedRequested = new Promise<void>(resolve => signalNested = resolve);
+					const requests: string[] = [];
+					const service = new SchemaService.JSONSchemaService(uri => {
+						requests.push(uri);
+						if (uri === sharedUri) {
+							return Promise.resolve(JSON.stringify(sharedSchema));
+						}
+						assert.strictEqual(uri, nestedUri);
+						signalNested();
+						return new Promise<string>((resolve, reject) => {
+							finishNested = resolve;
+							failNested = reject;
+						});
+					}, workspaceContext);
+					const firstHandle = service.registerExternalSchema(referenceKind === 'standalone'
+						? { uri: sharedUri }
+						: { uri: 'https://example.com/first.json', schema: { $ref: reference } });
+					const secondHandle = service.registerExternalSchema({ uri: 'https://example.com/second.json', schema: { $ref: referenceKind === 'embedded' ? embeddedUri : reference } });
+					const first = firstHandle.getResolvedSchema();
+					await nestedRequested;
+					let secondResolved = false;
+					const second = secondHandle.getResolvedSchema().then(result => {
+						secondResolved = true;
+						return result;
+					});
+					// Drain promise callbacks while the nested request is explicitly held open.
+					await new Promise<void>(resolve => setImmediate(resolve));
+					const resolvedEarly = secondResolved;
+					if (failNestedRequest) {
+						failNested(new Error('nested schema unavailable'));
+					} else {
+						finishNested(JSON.stringify({ type: 'string' }));
+					}
+					const results = await Promise.all([first, second]);
+					assert.strictEqual(resolvedEarly, false, 'Every root must wait for its nested reference');
+					assert.deepStrictEqual(requests, [sharedUri, nestedUri], 'Downloads should remain cached across roots');
+					for (const result of results) {
+						if (failNestedRequest) {
+							assert.strictEqual(result.errors.length, 1);
+							assertInMessage(result.errors[0].message, 'nested schema unavailable');
+						} else {
+							assert.deepStrictEqual(result.errors, []);
+							assert.strictEqual((result.schema.properties?.value as JSONSchema).type, 'string');
+						}
+					}
+				});
+			}
+		}
+
+		test('invalidation refreshes nested references without changing settled results', async function () {
+			const sharedUri = 'https://example.com/shared.json';
+			const nestedUri = 'https://example.com/nested.json';
+			const rootUri = 'https://example.com/root.json';
+			const requests: string[] = [];
+			let nestedType = 'string';
+			const service = new SchemaService.JSONSchemaService(uri => {
+				if (uri === rootUri) {
+					return Promise.resolve(JSON.stringify({ $ref: sharedUri }));
+				}
+				requests.push(uri);
+				assert.ok(uri === sharedUri || uri === nestedUri);
+				return Promise.resolve(JSON.stringify(uri === sharedUri
+					? { type: 'object', properties: { value: { $ref: nestedUri }, next: { $ref: sharedUri } } }
+					: { type: nestedType }));
+			}, workspaceContext);
+			const root = service.registerExternalSchema({ uri: rootUri });
+			const first = await root.getResolvedSchema();
+			assert.deepStrictEqual(first.errors, []);
+			assert.strictEqual((first.schema.properties?.value as JSONSchema).type, 'string');
+			assert.strictEqual(((first.schema.properties?.next as JSONSchema).properties?.value as JSONSchema).type, 'string');
+			nestedType = 'number';
+			assert.ok(service.onResourceChange(nestedUri));
+			const second = await root.getResolvedSchema();
+			assert.ok(second);
+			assert.deepStrictEqual(second.errors, []);
+			assert.strictEqual((second.schema.properties?.value as JSONSchema).type, 'number');
+			assert.strictEqual(((second.schema.properties?.next as JSONSchema).properties?.value as JSONSchema).type, 'number');
+			assert.strictEqual((first.schema.properties?.value as JSONSchema).type, 'string');
+			assert.strictEqual(((first.schema.properties?.next as JSONSchema).properties?.value as JSONSchema).type, 'string');
+			assert.deepStrictEqual(requests, [sharedUri, nestedUri, sharedUri, nestedUri]);
+		});
+
+		for (const referenceKind of ['retrieval URI', 'root $id', 'embedded $id']) {
+			test(`cyclic references through ${referenceKind} do not cache partially resolved embedded schemas`, async function () {
+				const rootUri = 'https://example.com/root.json';
+				const rootId = 'https://example.com/root-id.json';
+				const embeddedUri = 'https://example.com/embedded.json';
+				const nestedUri = 'https://example.com/nested.json';
+				const requests: string[] = [];
+				const service = new SchemaService.JSONSchemaService(uri => {
+					requests.push(uri);
+					if (uri === rootUri) {
+						return Promise.resolve(JSON.stringify({
+							...(referenceKind === 'root $id' ? { $id: rootId } : {}),
+							$defs: {
+								embedded: {
+									$id: embeddedUri,
+									type: 'object',
+									properties: { x: { $ref: nestedUri }, y: { type: 'string' } }
+								},
+								sibling: { type: 'string' }
+							},
+							$ref: '#/$defs/embedded'
+						}));
+					}
+					if (uri === nestedUri) {
+						const reference = referenceKind === 'embedded $id'
+							? `${embeddedUri}#/properties/y`
+							: `${referenceKind === 'root $id' ? rootId : rootUri}#/$defs/sibling`;
+						return Promise.resolve(JSON.stringify({ $ref: reference }));
+					}
+					throw new Error(`Unexpected schema URI: ${uri}`);
+				}, workspaceContext);
+				const root = service.registerExternalSchema({ uri: rootUri });
+
+				const resolvedRoot = await root.getResolvedSchema();
+				assert.deepStrictEqual(resolvedRoot.errors, []);
+				assert.strictEqual((resolvedRoot.schema.properties?.x as JSONSchema).type, 'string');
+
+				const embedded = service.registerExternalSchema({ uri: embeddedUri });
+				const resolvedEmbedded = await embedded.getResolvedSchema();
+				assert.deepStrictEqual(resolvedEmbedded.errors, []);
+				assert.strictEqual((resolvedEmbedded.schema.properties?.x as JSONSchema).type, 'string');
+				assert.deepStrictEqual(requests, [rootUri, nestedUri]);
+			});
+		}
+	});
+
 	test('Resolving $refs', async function () {
 		const service = new SchemaService.JSONSchemaService(newMockRequestService(), workspaceContext);
 		service.setSchemaContributions({
@@ -567,6 +718,65 @@ suite('JSON Schema', () => {
 			type: 'string',
 			$anchor: "street_address"
 		});
+	});
+
+	test('Resolving percent-encoded reference fragments', async function () {
+		const rootUri = 'https://example.com/encoded-refs';
+		const embeddedUri = 'https://example.com/embedded';
+		const service = new SchemaService.JSONSchemaService(newMockRequestService(), workspaceContext);
+		service.setSchemaContributions({
+			schemas: {
+				[rootUri]: {
+					$schema: 'https://json-schema.org/draft/2019-09/schema',
+					$defs: {
+						anchored: { $anchor: 'myAnchor', type: 'string' },
+						'%20': { type: 'number' },
+						embedded: { $id: embeddedUri, $defs: { anchored: { $anchor: 'myAnchor', type: 'boolean' } } }
+					},
+					properties: {
+						local: { $ref: '#my%41nchor' },
+						external: { $ref: `${embeddedUri}#my%41nchor` },
+						pointer: { $ref: '#%2F$defs%2F%2520' }
+					}
+				}
+			}
+		});
+
+		const resolved = await service.getResolvedSchema(rootUri);
+		assert.ok(resolved);
+		assert.deepStrictEqual(resolved.errors, []);
+		assert.strictEqual((resolved.schema.properties?.local as JSONSchema).type, 'string');
+		assert.strictEqual((resolved.schema.properties?.external as JSONSchema).type, 'boolean');
+		assert.strictEqual((resolved.schema.properties?.pointer as JSONSchema).type, 'number');
+	});
+
+	test('Preserve malformed percent escapes in legacy anchor references', async function () {
+		const uri = 'https://example.com/legacy-anchor';
+		const service = new SchemaService.JSONSchemaService(newMockRequestService(), workspaceContext);
+		service.setSchemaContributions({
+			schemas: {
+				[uri]: {
+					$schema: 'http://json-schema.org/draft-07/schema#',
+					definitions: {
+						anchor: { $id: '#bad%GG', type: 'string' },
+						escaped: { $id: '#%41', type: 'boolean' },
+						'%GG': { type: 'number' }
+					},
+					properties: {
+						value: { $ref: '#bad%GG' },
+						singleDecode: { $ref: '#%2541' },
+						pointer: { $ref: '#/definitions/%GG' }
+					}
+				}
+			}
+		});
+
+		const resolved = await service.getResolvedSchema(uri);
+		assert.ok(resolved);
+		assert.deepStrictEqual(resolved.errors, []);
+		assert.strictEqual((resolved.schema.properties?.value as JSONSchema).type, 'string');
+		assert.strictEqual((resolved.schema.properties?.singleDecode as JSONSchema).type, 'boolean');
+		assert.strictEqual((resolved.schema.properties?.pointer as JSONSchema).type, 'number');
 	});
 
 	test('$anchor is recognized in draft-2019-09 schemas', async function () {
@@ -2972,6 +3182,29 @@ suite('JSON Schema', () => {
 		}
 	});
 
+	test('percent-encoded $dynamicRef names participate in dynamic scope', async function () {
+		const base: JSONSchema = {
+			$id: 'https://example.com/encoded-dynamic-base',
+			$schema: 'https://json-schema.org/draft/2020-12/schema',
+			properties: { value: { $dynamicRef: '#ele%6Dents' } },
+			$defs: { elements: { $dynamicAnchor: 'elements' } }
+		};
+		const strict: JSONSchema = {
+			$id: 'https://example.com/encoded-dynamic-strict',
+			$schema: 'https://json-schema.org/draft/2020-12/schema',
+			$ref: 'https://example.com/encoded-dynamic-base',
+			$defs: { elements: { $dynamicAnchor: 'elements', type: 'string' } }
+		};
+		const service = getLanguageService({
+			schemaRequestService: newMockRequestService({ 'https://example.com/encoded-dynamic-base': base }),
+			workspaceContext
+		});
+		const { textDoc, jsonDoc } = toDocument('{"value":42}');
+		const diagnostics = await service.doValidation(textDoc, jsonDoc, { schemaValidation: 'warning' }, strict);
+		assert.strictEqual(diagnostics.length, 1);
+		assertInMessage(diagnostics[0].message, 'Incorrect type');
+	});
+
 	test('$dynamicRef override resolves across external documents', async function () {
 		// Like the override test above, but the extending resource that carries the
 		// stricter $dynamicAnchor lives in a *separate* document from the one being
@@ -3139,6 +3372,20 @@ suite('JSON Schema', () => {
 		}
 	});
 
+	test('percent-encoded $dynamicRef pointer fragments resolve statically', async function () {
+		const schema: JSONSchema = {
+			$schema: 'https://json-schema.org/draft/2020-12/schema',
+			type: 'array',
+			items: { $dynamicRef: '#%2F$defs%2Fnode' },
+			$defs: { node: { type: 'string' } }
+		};
+		const service = getLanguageService({});
+		const { textDoc, jsonDoc } = toDocument('[1]');
+		const diagnostics = await service.doValidation(textDoc, jsonDoc, { schemaValidation: 'warning' }, schema);
+		assert.strictEqual(diagnostics.length, 1);
+		assertInMessage(diagnostics[0].message, 'Incorrect type');
+	});
+
 	test('$dynamicRef resolves through an external schema', async function () {
 		// The reference has a URI part, exercising external resolution of the
 		// initial target across documents.
@@ -3242,6 +3489,59 @@ suite('JSON Schema', () => {
 			const { textDoc, jsonDoc } = toDocument('5');
 			const validation = await ls.doValidation(textDoc, jsonDoc, {}, schema);
 			assert.strictEqual(validation.length, 0, 'Validation keywords should be ignored when validation vocabulary is not active');
+		});
+
+		test('a 2019-09-only keyword is gated by $vocabulary too', async function () {
+			// minContains belongs to the validation vocabulary. The draft check for
+			// keywords introduced in 2019-09 used to answer on its own, so the
+			// vocabulary gate never saw them.
+			const metaschema: JSONSchema = {
+				$id: 'http://test/metaschema-no-validation-2',
+				$vocabulary: {
+					'https://json-schema.org/draft/2019-09/vocab/core': true,
+					'https://json-schema.org/draft/2019-09/vocab/applicator': true
+					// validation vocabulary deliberately absent
+				}
+			};
+			const schema: JSONSchema = {
+				$schema: 'http://test/metaschema-no-validation-2',
+				type: 'array',
+				contains: { type: 'number' },
+				minContains: 2
+			};
+			const schemaRequestService = async (uri: string): Promise<string> =>
+				uri === 'http://test/metaschema-no-validation-2' ? JSON.stringify(metaschema) : '{}';
+
+			const ls = getLanguageService({ schemaRequestService });
+			const { textDoc, jsonDoc } = toDocument('[1]');
+			const validation = await ls.doValidation(textDoc, jsonDoc, {}, schema);
+			assert.strictEqual(validation.length, 0, 'minContains must be ignored when the validation vocabulary is absent');
+		});
+
+		test('unevaluatedProperties still applies under the 2019-09 applicator vocabulary', async function () {
+			// 2020-12 moved unevaluated* into its own vocabulary; under 2019-09 they
+			// belong to applicator. This is the regression guard for the test above.
+			const metaschema: JSONSchema = {
+				$id: 'http://test/metaschema-applicator-2019',
+				$vocabulary: {
+					'https://json-schema.org/draft/2019-09/vocab/core': true,
+					'https://json-schema.org/draft/2019-09/vocab/applicator': true,
+					'https://json-schema.org/draft/2019-09/vocab/validation': true
+				}
+			};
+			const schema: JSONSchema = {
+				$schema: 'http://test/metaschema-applicator-2019',
+				type: 'object',
+				properties: { a: { type: 'string' } },
+				unevaluatedProperties: false
+			};
+			const schemaRequestService = async (uri: string): Promise<string> =>
+				uri === 'http://test/metaschema-applicator-2019' ? JSON.stringify(metaschema) : '{}';
+
+			const ls = getLanguageService({ schemaRequestService });
+			const { textDoc, jsonDoc } = toDocument('{ "a": "x", "b": 1 }');
+			const validation = await ls.doValidation(textDoc, jsonDoc, {}, schema);
+			assert.strictEqual(validation.length, 1, 'unevaluatedProperties must still be asserted under 2019-09 applicator');
 		});
 
 		test('meta-schema with validation vocabulary should process validation keywords', async function () {

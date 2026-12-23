@@ -74,6 +74,48 @@ suite('JSON Hover', () => {
 		});
 	});
 
+	for (const [plain, escaped] of [
+		['$(check)', '&#36;\\(check\\)'],
+		['$(sync~spin)', '&#36;\\(sync~spin\\)'],
+		['$(ab:c)', '&#36;\\(ab:c\\)'],
+		['$100', '&#36;100'],
+		['$schema', '&#36;schema'],
+		[String.raw`\$(value)`, String.raw`\\&#36;\(value\)`],
+	]) {
+		for (const field of ['title', 'description', 'enumDescriptions'] as const) {
+			test(`Literal dollar text in ${field}: ${plain}`, async function () {
+				const property: JSONSchema = field === 'enumDescriptions'
+					? { enum: ['value'], enumDescriptions: [plain] }
+					: { [field]: plain };
+				const schema: JSONSchema = { properties: { prop: property } };
+				for (const character of [3, 12]) {
+					const hover = await testComputeInfo('{ "prop": "value" }', schema, { line: 0, character });
+					assert.deepStrictEqual(hover.contents, [field === 'enumDescriptions' ? `\`value\`: ${escaped}` : escaped]);
+				}
+			});
+		}
+	}
+
+	test('Preserve authored Markdown dollar expressions', async function () {
+		const schema: JSONSchema = {
+			properties: {
+				prop: { markdownDescription: '**$(check)** $100', description: 'Plain fallback' }
+			}
+		};
+		const hover = await testComputeInfo('{ "prop": "value" }', schema, { line: 0, character: 3 });
+		assert.deepStrictEqual(hover.contents, ['**$(check)** $100']);
+	});
+
+	test('Preserve authored Markdown enum descriptions', async function () {
+		const schema: JSONSchema = {
+			properties: {
+				prop: { enum: ['value'], markdownEnumDescriptions: ['**$(check)** $100'] }
+			}
+		};
+		const hover = await testComputeInfo('{ "prop": "value" }', schema, { line: 0, character: 12 });
+		assert.deepStrictEqual(hover.contents, ['`value`: **$(check)** $100']);
+	});
+
 	test('Nested schema', async function () {
 
 		const content = '{"a": 42, "b": "hello"}';
@@ -163,6 +205,32 @@ suite('JSON Hover', () => {
 			assert.deepEqual(result.contents, ['title\n\n*prop3*\n\n`null`: Set to `null`']);
 		});
 	});
+
+	for (const [value, fence] of [
+		['before```after', '````'],
+		['```', '````'],
+		['```before', '````'],
+		['after```', '````'],
+		['before````after', '`````'],
+		['`````', '``````'],
+		['` mixed ``` runs ``', '````'],
+		[' ``` ', '````'],
+		['before`after', '```'],
+		['before``after', '```'],
+	]) {
+		test(`Enum code span with backtick value: ${JSON.stringify(value)}`, async function () {
+			const schema: JSONSchema = {
+				properties: {
+					prop: { enum: [value], enumDescriptions: ['A value'] }
+				}
+			};
+			const content = JSON.stringify({ prop: value });
+			for (const character of [2, 9]) {
+				const result = await testComputeInfo(content, schema, { line: 0, character });
+				assert.deepStrictEqual(result.contents, [`${fence} ${value} ${fence}: A value`]);
+			}
+		});
+	}
 
 	test('Multiline descriptions', async function () {
 		const schema: JSONSchema = {
