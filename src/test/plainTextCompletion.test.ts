@@ -94,12 +94,16 @@ test('changing the format for one client leaves a shared contribution available 
 		async getInfoContribution() { return []; },
 		async collectPropertyCompletions() {},
 		async collectValueCompletions() {},
-		async collectDefaultCompletions(_uri, collector) { collector.add(shared); },
+		async collectDefaultCompletions(_uri, collector) {
+			collector.add(shared);
+			shared.documentation = await Promise.resolve('Shared value');
+		},
 	}];
 	const { items } = await complete('|', undefined, false, contributions);
 	const plain = items.find(item => item.label === shared.label);
 	assert.ok(plain);
 	assert.equal(plain.insertTextFormat, InsertTextFormat.PlainText);
+	assert.equal(plain.documentation, 'Shared value');
 
 	const { items: snippets } = await complete(' |', undefined, true, contributions);
 	const { items: omitted } = await complete('  |', undefined, undefined, contributions);

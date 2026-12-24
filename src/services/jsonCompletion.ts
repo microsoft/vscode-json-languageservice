@@ -51,10 +51,8 @@ export class JSONCompletion {
 
 	public doComplete(document: TextDocument, position: Position, doc: Parser.JSONDocument): PromiseLike<CompletionList> {
 
-		const result: CompletionList = {
-			items: [],
-			isIncomplete: false
-		};
+		const items: JSONCompletionItem[] = [];
+		const result: CompletionList = { items, isIncomplete: false };
 
 		const text = document.getText();
 
@@ -92,13 +90,12 @@ export class JSONCompletion {
 				const label = suggestion.label;
 				const existing = proposed.get(label);
 				if (!existing) {
-					suggestion = this.withCompletionTextEdit(suggestion, overwriteRange);
 					if (supportsCommitCharacters) {
 						suggestion.commitCharacters = suggestion.kind === CompletionItemKind.Property ? propertyCommitCharacters : valueCommitCharacters;
 					}
 					suggestion.label = label.replace(/[\n]/g, '↵');
 					proposed.set(label, suggestion);
-					result.items.push(suggestion);
+					items.push(suggestion);
 				} else {
 					if (!existing.documentation) {
 						existing.documentation = suggestion.documentation;
@@ -118,7 +115,7 @@ export class JSONCompletion {
 				console.error(message);
 			},
 			getNumberOfProposals: () => {
-				return result.items.length;
+				return items.length;
 			}
 		};
 
@@ -210,22 +207,27 @@ export class JSONCompletion {
 					const separatorAfter = this.evaluateSeparatorAfter(document, offsetForSeparator);
 					this.addFillerValueCompletions(types, separatorAfter, collector);
 				}
+				// Contributions can finish populating an item after adding it to the collector.
+				this.setCompletionTextEdits(items, overwriteRange);
 				return result;
 			});
 		});
 	}
 
-	private withCompletionTextEdit(suggestion: JSONCompletionItem, range: Range): JSONCompletionItem {
-		const textEdit = TextEdit.replace(range, suggestion.insertText);
-		if (this.clientCapabilities.textDocument?.completion?.completionItem?.snippetSupport === false) {
+	private setCompletionTextEdits(items: JSONCompletionItem[], range: Range): void {
+		const plainTextOnly = this.clientCapabilities.textDocument?.completion?.completionItem?.snippetSupport === false;
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i];
+			const textEdit = TextEdit.replace(range, item.insertText);
+			const convertSnippet = plainTextOnly && item.insertTextFormat === InsertTextFormat.Snippet;
 			// A dollar can introduce snippet syntax, and a backslash can escape it.
-			if (suggestion.insertTextFormat === InsertTextFormat.Snippet && !/[$\\]/.test(textEdit.newText)) {
+			if (convertSnippet && !/[$\\]/.test(textEdit.newText)) {
 				// Contributions can reuse the same suggestion across clients.
-				return { ...suggestion, textEdit, insertTextFormat: InsertTextFormat.PlainText };
+				items[i] = { ...item, textEdit, insertTextFormat: InsertTextFormat.PlainText };
+			} else {
+				item.textEdit = textEdit;
 			}
 		}
-		suggestion.textEdit = textEdit;
-		return suggestion;
 	}
 
 	private getPropertyCompletions(schema: SchemaService.ResolvedSchema, doc: Parser.JSONDocument, node: ASTNode, addValue: boolean, separatorAfter: string, collector: CompletionsCollector): void {
