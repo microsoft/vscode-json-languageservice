@@ -112,3 +112,25 @@ test('changing the format for one client leaves a shared contribution available 
 	assert.equal(shared.insertTextFormat, InsertTextFormat.Snippet);
 	assert.deepEqual(plain.textEdit, { range: Range.create(0, 0, 0, 0), newText: '"shared"' });
 });
+
+test('contributions can refine the replacement edit before their promise resolves', async () => {
+	const range = Range.create(0, 0, 0, 2);
+	const contributions: JSONWorkerContribution[] = [{
+		async getInfoContribution() { return []; },
+		async collectPropertyCompletions() {},
+		async collectValueCompletions() {},
+		async collectDefaultCompletions(_uri, collector) {
+			const item: JSONCompletionItem = { label: 'flag', insertText: 'true', insertTextFormat: InsertTextFormat.Snippet };
+			collector.add(item);
+			assert.deepEqual(item.textEdit, { range: Range.create(0, 2, 0, 2), newText: 'true' });
+			item.textEdit = await Promise.resolve({ range, newText: '${1:true}' });
+		},
+	}];
+	for (const support of [false, true, undefined]) {
+		const { items } = await complete('  |', undefined, support, contributions);
+		const flag = items.find(item => item.label === 'flag');
+		assert.ok(flag);
+		assert.deepEqual(flag.textEdit, { range, newText: '${1:true}' });
+		assert.equal(flag.insertTextFormat, InsertTextFormat.Snippet);
+	}
+});

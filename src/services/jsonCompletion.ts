@@ -51,8 +51,7 @@ export class JSONCompletion {
 
 	public doComplete(document: TextDocument, position: Position, doc: Parser.JSONDocument): PromiseLike<CompletionList> {
 
-		const items: JSONCompletionItem[] = [];
-		const result: CompletionList = { items, isIncomplete: false };
+		const result: CompletionList = { items: [], isIncomplete: false };
 
 		const text = document.getText();
 
@@ -90,12 +89,13 @@ export class JSONCompletion {
 				const label = suggestion.label;
 				const existing = proposed.get(label);
 				if (!existing) {
+					suggestion.textEdit = TextEdit.replace(overwriteRange, suggestion.insertText);
 					if (supportsCommitCharacters) {
 						suggestion.commitCharacters = suggestion.kind === CompletionItemKind.Property ? propertyCommitCharacters : valueCommitCharacters;
 					}
 					suggestion.label = label.replace(/[\n]/g, '↵');
 					proposed.set(label, suggestion);
-					items.push(suggestion);
+					result.items.push(suggestion);
 				} else {
 					if (!existing.documentation) {
 						existing.documentation = suggestion.documentation;
@@ -115,7 +115,7 @@ export class JSONCompletion {
 				console.error(message);
 			},
 			getNumberOfProposals: () => {
-				return items.length;
+				return result.items.length;
 			}
 		};
 
@@ -208,25 +208,15 @@ export class JSONCompletion {
 					this.addFillerValueCompletions(types, separatorAfter, collector);
 				}
 				// Contributions can finish populating an item after adding it to the collector.
-				this.setCompletionTextEdits(items, overwriteRange);
+				this.setLiteralEditFormat(result);
 				return result;
 			});
 		});
 	}
 
-	private setCompletionTextEdits(items: JSONCompletionItem[], range: Range): void {
-		const plainTextOnly = this.clientCapabilities.textDocument?.completion?.completionItem?.snippetSupport === false;
-		for (let i = 0; i < items.length; i++) {
-			const item = items[i];
-			const textEdit = TextEdit.replace(range, item.insertText);
-			const convertSnippet = plainTextOnly && item.insertTextFormat === InsertTextFormat.Snippet;
-			// A dollar can introduce snippet syntax, and a backslash can escape it.
-			if (convertSnippet && !/[$\\]/.test(textEdit.newText)) {
-				// Contributions can reuse the same suggestion across clients.
-				items[i] = { ...item, textEdit, insertTextFormat: InsertTextFormat.PlainText };
-			} else {
-				item.textEdit = textEdit;
-			}
+	private setLiteralEditFormat(result: CompletionList): void {
+		if (this.clientCapabilities.textDocument?.completion?.completionItem?.snippetSupport === false) {
+			result.items = result.items.map(asPlainTextIfLiteral);
 		}
 	}
 
@@ -1044,4 +1034,16 @@ export class JSONCompletion {
 		return this.labelDetailsSupport;
 	}
 
+}
+
+function asPlainTextIfLiteral(item: CompletionItem): CompletionItem {
+	if (item.insertTextFormat !== InsertTextFormat.Snippet || !item.textEdit) {
+		return item;
+	}
+	// A dollar can introduce snippet syntax, and a backslash can escape it.
+	if (/[$\\]/.test(item.textEdit.newText)) {
+		return item;
+	}
+	// Contributions can reuse the same suggestion across clients.
+	return { ...item, insertTextFormat: InsertTextFormat.PlainText };
 }
