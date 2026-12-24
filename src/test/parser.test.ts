@@ -793,12 +793,12 @@ suite('JSON Parser', () => {
 		semanticErrors = validate('{"mail":"foo@bar.com"}', schemaWithEMail);
 		assert.strictEqual(semanticErrors!.length, 0, "email");
 
-		for (const mail of ['alex@xn--e1afmkfd.xn--p1ai', 'foo@bar.XN--P1AI', `foo@bar.xn--${'a'.repeat(59)}`]) {
+		for (const mail of ['alex@xn--e1afmkfd.xn--p1ai', 'foo@bar.XN--CAF-DMA', `foo@bar.xn--${'a'.repeat(59)}`]) {
 			semanticErrors = validate(`{"mail":"${mail}"}`, schemaWithEMail);
 			assert.strictEqual(semanticErrors!.length, 0, mail);
 		}
 
-		for (const mail of ['foo@bad domain.xn--p1ai', 'foo@bar.xn--', 'foo@bar.xn--p1ai-', 'foo@bar.p1ai', `foo@bar.xn--${'a'.repeat(60)}`]) {
+		for (const mail of ['foo@bad domain.xn--p1ai', 'foo@bar.xn--', 'foo@bar.xn--p1ai-', 'foo@bar.xn--p1_ai', 'foo@bar.p1ai', `foo@bar.xn--${'a'.repeat(60)}`]) {
 			semanticErrors = validate(`{"mail":"${mail}"}`, schemaWithEMail);
 			assert.strictEqual(semanticErrors!.length, 1, mail);
 		}
