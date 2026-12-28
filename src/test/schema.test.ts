@@ -3491,6 +3491,44 @@ suite('JSON Schema', () => {
 			assert.strictEqual(validation.length, 0, 'Validation keywords should be ignored when validation vocabulary is not active');
 		});
 
+		test('oneOf cannot use const to distinguish branches without the validation vocabulary', async function () {
+			const schema: JSONSchema = {
+				$schema: 'http://test/applicator-only',
+				oneOf: [
+					{ properties: { kind: { const: 'server' } } },
+					{ properties: { kind: { const: 'client' } } }
+				]
+			};
+			const { textDoc, jsonDoc } = toDocument('{"kind":"server"}');
+			const diagnostics = await applicatorOnlyService().doValidation(textDoc, jsonDoc, {}, schema);
+			assert.strictEqual(diagnostics.length, 1);
+			assertInMessage(diagnostics[0].message, 'Matches multiple schemas');
+		});
+
+		test('anyOf cannot skip a valid alternative based on a disabled enum', async function () {
+			const schema: JSONSchema = {
+				$schema: 'http://test/applicator-only',
+				anyOf: [
+					{ prefixItems: [{ enum: ['server'] }, false] },
+					{ prefixItems: [{ enum: ['client'] }, {}] }
+				]
+			};
+			const { textDoc, jsonDoc } = toDocument('["server", 8080]');
+			const diagnostics = await applicatorOnlyService().doValidation(textDoc, jsonDoc, {}, schema);
+			assert.deepStrictEqual(diagnostics, []);
+		});
+
+		function applicatorOnlyService() {
+			const metaschema: JSONSchema = {
+				$id: 'http://test/applicator-only',
+				$vocabulary: {
+					'https://json-schema.org/draft/2020-12/vocab/core': true,
+					'https://json-schema.org/draft/2020-12/vocab/applicator': true
+				}
+			};
+			return getLanguageService({ schemaRequestService: async () => JSON.stringify(metaschema) });
+		}
+
 		test('a 2019-09-only keyword is gated by $vocabulary too', async function () {
 			// minContains belongs to the validation vocabulary. The draft check for
 			// keywords introduced in 2019-09 used to answer on its own, so the
