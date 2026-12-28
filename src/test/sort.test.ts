@@ -15,6 +15,56 @@ suite('Sort JSON', () => {
         assert.equal(sorted, expected);
     }
 
+    test('keepLines preserves inline arrays without changing their values or order', () => {
+        const content = '{"z": [70,75], "a": 1}';
+        const expected = '{\n  "a": 1,\n  "z": [ 70, 75 ]\n}';
+
+        const options = { ...formattingOptions, keepLines: true };
+        testSort(content, expected, options);
+        testSort(expected, expected, options);
+    });
+
+    test('keepLines keeps inline and multiline arrays distinct while sorting nested object keys', () => {
+        const content = [
+            '{',
+            '  "z": [2, 1], // keep with z',
+            '  "nested": [{"b": 2, "a": 1}],',
+            '  "a": [',
+            '    2,',
+            '    1',
+            '  ]',
+            '}'
+        ].join('\n');
+        const expected = [
+            '{',
+            '  "a": [',
+            '    2,',
+            '    1',
+            '  ],',
+            '  "nested": [',
+            '    {',
+            '      "a": 1,',
+            '      "b": 2',
+            '    }',
+            '  ],',
+            '  "z": [ 2, 1 ] // keep with z',
+            '}'
+        ].join('\n');
+
+        const options = { ...formattingOptions, keepLines: true };
+        testSort(content, expected, options);
+        testSort(expected, expected, options);
+    });
+
+    test('keepLines preserves scalar arrays with JSONC comments and trailing commas', () => {
+        const content = '{"z": ["b", /* keep with array */ "a", null, true, -1.5,], "a": 0}';
+        const expected = '{\n  "a": 0,\n  "z": [ "b", /* keep with array */ "a", null, true, -1.5, ]\n}';
+        const options = { ...formattingOptions, keepLines: true };
+
+        testSort(content, expected, options);
+        testSort(expected, expected, options);
+    });
+
     test('sorting nested containers with trailing commas', () => {
         const content = '{"launch":{"configurations":[{"args":["exec"],}],}}';
         const expected = [

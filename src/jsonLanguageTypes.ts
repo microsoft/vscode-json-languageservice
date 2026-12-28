@@ -415,4 +415,9 @@ export interface FormattingOptions extends LSPFormattingOptions {
 
 export interface SortOptions extends LSPFormattingOptions {
 	insertFinalNewline?: boolean;
+	/**
+	 * Preserve single-line arrays of scalar values when sorting object properties.
+	 * Object properties still occupy separate lines.
+	 */
+	keepLines?: boolean;
 }
