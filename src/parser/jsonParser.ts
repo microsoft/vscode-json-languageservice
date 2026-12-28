@@ -784,6 +784,11 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 			return undefined;
 		}
 
+		// A disabled keyword cannot rule out an alternative before validation.
+		if (context.activeVocabularies && (!enabled('const') || !enabled('enum'))) {
+			return undefined;
+		}
+
 		const buildConstMap = (getSchemas: (alt: JSONSchema, idx: number) => [string | number, JSONSchema][] | undefined) => {
 			const constMap = new Map<string | number, Map<any, number[]>>();
 
