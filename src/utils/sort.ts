@@ -3,7 +3,7 @@
 *  Licensed under the MIT License. See License.txt in the project root for license information.
 *--------------------------------------------------------------------------------------------*/
 
-import { createScanner, SyntaxKind, JSONScanner } from 'jsonc-parser';
+import { createScanner, SyntaxKind, JSONScanner, parseTree, Node, ParseError } from 'jsonc-parser';
 import { TextDocument, TextEdit, FormattingOptions, Position, Range, TextDocumentContentChangeEvent, SortOptions } from '../jsonLanguageTypes.js';
 import { format } from './format.js';
 import { PropertyTree, Container } from './propertyTree.js';
@@ -11,15 +11,55 @@ import { PropertyTree, Container } from './propertyTree.js';
 export function sort(documentToSort: TextDocument, formattingOptions: SortOptions): TextEdit[] {
     const options: FormattingOptions = {
         ...formattingOptions,
-        keepLines: false, // keepLines must be false so that the properties are on separate lines for the sorting
+        keepLines: false, // The sorter needs object properties on separate lines.
     };
-    const formattedJsonString: string = TextDocument.applyEdits(documentToSort, format(documentToSort, options, undefined));
+    const expandedEdits = format(documentToSort, options, undefined);
+    const inlineArrays = formattingOptions.keepLines ? findInlineScalarArrays(documentToSort) : [];
+    // Keep the formatter's same-line edits only inside arrays with no sortable children.
+    const initialEdits = inlineArrays.length === 0 ? expandedEdits : [
+        ...selectArrayEdits(documentToSort, expandedEdits, inlineArrays, false),
+        ...selectArrayEdits(documentToSort, format(documentToSort, { ...options, keepLines: true }, undefined), inlineArrays, true)
+    ];
+    const formattedJsonString = TextDocument.applyEdits(documentToSort, initialEdits);
     const formattedJsonDocument = TextDocument.create('test://test.json', 'json', 0, formattedJsonString);
     const jsonPropertyTree: PropertyTree = findJsoncPropertyTree(formattedJsonDocument);
     const sortedJsonDocument = sortJsoncDocument(formattedJsonDocument, jsonPropertyTree);
-    const edits: TextEdit[] = format(sortedJsonDocument, options, undefined);
+    const edits = format(sortedJsonDocument, { ...options, keepLines: inlineArrays.length > 0 }, undefined);
     const sortedAndFormattedJsonDocument = TextDocument.applyEdits(sortedJsonDocument, edits);
     return [TextEdit.replace(Range.create(Position.create(0, 0), documentToSort.positionAt(documentToSort.getText().length)), sortedAndFormattedJsonDocument)];
+}
+
+function findInlineScalarArrays(document: TextDocument): Node[] {
+    const errors: ParseError[] = [];
+    const root = parseTree(document.getText(), errors, { allowTrailingComma: true });
+    if (!root || errors.length) {
+        return [];
+    }
+    const arrays: Node[] = [];
+    const visit = (node: Node): void => {
+        if (node.type === 'array' && node.children?.length && node.children.every(child => child.type !== 'object' && child.type !== 'array') &&
+            document.positionAt(node.offset).line === document.positionAt(node.offset + node.length - 1).line) {
+            arrays.push(node);
+            return;
+        }
+        node.children?.forEach(visit);
+    };
+    visit(root);
+    return arrays;
+}
+
+function selectArrayEdits(document: TextDocument, edits: TextEdit[], arrays: Node[], inside: boolean): TextEdit[] {
+    let index = 0;
+    return edits.filter(edit => {
+        const start = document.offsetAt(edit.range.start);
+        const end = document.offsetAt(edit.range.end);
+        while (index < arrays.length && arrays[index].offset + arrays[index].length <= start) {
+            index++;
+        }
+        const array = arrays[index];
+        const isInside = array !== undefined && start > array.offset && end < array.offset + array.length;
+        return isInside === inside;
+    });
 }
 
 function findJsoncPropertyTree(formattedDocument: TextDocument) {
