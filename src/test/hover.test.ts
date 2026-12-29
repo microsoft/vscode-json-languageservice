@@ -165,6 +165,24 @@ suite('JSON Hover', () => {
 		assert.deepEqual(result.contents, ['Resolved through dynamicRef']);
 	});
 
+	test('Object enum descriptions match regardless of property order', async function () {
+		const schema: JSONSchema = {
+			enum: [{ x: 0, y: 1 }, { x: 1, y: 0 }],
+			enumDescriptions: ['Vertical', 'Horizontal']
+		};
+		const hover = await testComputeInfo('{"y":0,"x":1}', schema, { line: 0, character: 0 });
+		assert.deepStrictEqual(hover.contents, ['`{"x":1,"y":0}`: Horizontal']);
+	});
+
+	test('Array enum descriptions preserve item order', async function () {
+		const schema: JSONSchema = {
+			enum: [[1, 2], [2, 1]],
+			markdownEnumDescriptions: ['**Ascending**', '**Descending**']
+		};
+		const hover = await testComputeInfo('[2, 1]', schema, { line: 0, character: 0 });
+		assert.deepStrictEqual(hover.contents, ['`[2,1]`: **Descending**']);
+	});
+
 	test('Enum description', async function () {
 		const schema: JSONSchema = {
 			type: 'object',
