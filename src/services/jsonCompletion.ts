@@ -428,7 +428,10 @@ export class JSONCompletion {
 		}
 
 		if (!node) {
-			this.addSchemaValueCompletions(schema.schema, '', collector, types);
+			// A root proposal must start a document or replace its current scalar value.
+			if (!doc.root || valueNode) {
+				this.addSchemaValueCompletions(schema.schema, '', collector, types);
+			}
 			return;
 		}
 
