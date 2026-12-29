@@ -96,10 +96,8 @@ export function getFoldingRanges(document: TextDocument, context?: FoldingRanges
 	}
 
 	const counts: number[] = [];
-	for (let level of nestingLevels) {
-		if (level < 30) {
-			counts[level] = (counts[level] || 0) + 1;
-		}
+	for (const level of nestingLevels) {
+		counts[level] = (counts[level] || 0) + 1;
 	}
 	let entries = 0;
 	let maxLevel = 0;
