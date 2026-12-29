@@ -115,6 +115,13 @@ suite('JSON Folding', () => {
 		assertRanges(input, [r(0, 5, 'region'), r(1, 3, 'object')]);
 	});
 
+	test('Keep the outer ranges when the limit falls in a deeply nested array', () => {
+		const depth = 32;
+		const input = [...Array(depth).fill('['), '0', ...Array(depth).fill(']')];
+		const expected = Array.from({ length: depth - 1 }, (_, i) => r(i, 2 * depth - i - 1, 'array'));
+		assertRanges(input, expected, depth - 1);
+	});
+
 	test('Test limit', () => {
 		let input = [
 			/* 0*/'[',
