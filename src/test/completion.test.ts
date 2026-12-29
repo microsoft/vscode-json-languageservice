@@ -6,7 +6,7 @@
 import * as assert from 'assert';
 import { suite, test } from 'node:test';
 
-import { getLanguageService, JSONSchema, TextDocument, ClientCapabilities, CompletionList, CompletionItemKind, Position, MarkupContent, TextEdit } from '../jsonLanguageService.js';
+import { getLanguageService, JSONSchema, TextDocument, ClientCapabilities, CompletionList, CompletionItemKind, MarkupContent, TextEdit } from '../jsonLanguageService.js';
 import { repeat } from '../utils/strings.js';
 import { CompletionItemLabelDetails } from 'vscode-languageserver-types';
 
@@ -72,7 +72,7 @@ suite('JSON Completion', () => {
 		}
 
 		const document = TextDocument.create('test://test/test.json', 'json', 0, value);
-		const position = Position.create(0, offset);
+		const position = document.positionAt(offset);
 		const jsonDoc = ls.parseJSONDocument(document);
 		return ls.doComplete(document, position, jsonDoc).then(list => {
 			if (expected.count) {
@@ -1229,6 +1229,45 @@ suite('JSON Completion', () => {
 
 		});
 
+	});
+
+	test('Root snippets are only offered where a root value can be entered', async function () {
+		const schema: JSONSchema = {
+			type: 'object',
+			defaultSnippets: [{
+				label: 'Empty snippet',
+				body: { '${1:snippetName}': { prefix: '${2:prefix}', body: '${3:snippet}' } }
+			}],
+			additionalProperties: {
+				type: 'object',
+				properties: {
+					prefix: { type: 'string' },
+					body: { type: 'string' }
+				}
+			}
+		};
+		const snippet = '{ "Print": { "prefix": "log", "body": "console.log()" } }';
+		await testCompletionsFor('// User snippets\n|', schema, {
+			items: [{ label: 'Empty snippet' }]
+		});
+		for (const text of [`${snippet}|`, `${snippet}\n"|`, `|\n${snippet}`]) {
+			await testCompletionsFor(text, schema, {
+				items: [{ label: 'Empty snippet', notAvailable: true }]
+			});
+		}
+		await testCompletionsFor('{ "Print": { "prefix": "log", | } }', schema, {
+			items: [{ label: 'body', resultText: '{ "Print": { "prefix": "log", "body": "$1" } }' }]
+		});
+	});
+
+	test('Schema proposals can still replace a root scalar', async function () {
+		const schema: JSONSchema = { type: 'string', enum: ['one', 'two'] };
+		await testCompletionsFor('"o|ne"', schema, {
+			items: [{ label: '"two"', resultText: '"two"' }]
+		});
+		await testCompletionsFor('"one" |', schema, {
+			items: [{ label: '"two"', notAvailable: true }]
+		});
 	});
 
 	test('Default snippet', async function () {
