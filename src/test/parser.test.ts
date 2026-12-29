@@ -327,6 +327,34 @@ suite('JSON Parser', () => {
 		assertIntegerValidation('1.5e1', SchemaDraft.v2020_12, 0);
 	});
 
+	for (const [text, integer] of [
+		['1.0000000000000001', false], ['9007199254740992.5', false], ['90071992547409925E-1', false],
+		['-1.5e-400', false], ['1e-400', false], ['1.2e400', true], ['-0.0', true],
+		['10e-1', true], ['-120.00E-1', true], ['1.500E+01', true], ['1.501E+01', false],
+		['0e-99999999999999999999', true], ['0.0e+99999999999999999999', true]
+	] as const) {
+		test(`Validate integer type for ${text}`, function () {
+			const { textDoc, jsonDoc } = toDocument(text);
+			const legacyInteger = integer && !text.includes('.');
+			assert.ok(jsonDoc.root?.type === 'number');
+			assert.strictEqual(jsonDoc.root.isInteger, legacyInteger);
+			assert.strictEqual(jsonDoc.root.value, Number(text));
+			assert.strictEqual(validate2(jsonDoc, textDoc, { type: 'number' })!.length, 0);
+			for (const draft of [SchemaDraft.v4, SchemaDraft.v6, SchemaDraft.v7, SchemaDraft.v2019_09, SchemaDraft.v2020_12]) {
+				const valid = draft === SchemaDraft.v4 ? legacyInteger : integer;
+				assert.strictEqual(validate2(jsonDoc, textDoc, { type: 'integer' }, draft)!.length, valid ? 0 : 1, `draft ${draft}`);
+				assert.strictEqual(validate2(jsonDoc, textDoc, { type: ['null', 'integer'] }, draft)!.length, valid ? 0 : 1, `draft ${draft}`);
+			}
+		});
+	}
+
+	test('Validate integer type for an external number node', function () {
+		const { textDoc } = toDocument('1.0');
+		const jsonDoc = new JSONDocument({ type: 'number', value: 1, isInteger: false, offset: 0, length: 3 });
+		assert.strictEqual(validate2(jsonDoc, textDoc, { type: 'integer' }, SchemaDraft.v4)!.length, 1);
+		assert.strictEqual(validate2(jsonDoc, textDoc, { type: 'integer' }, SchemaDraft.v6)!.length, 0);
+	});
+
 	test('Validate types', function () {
 
 		const str = '{"number": 3.4, "integer": 42, "string": "some string", "boolean":true, "null":null, "object":{}, "array":[1, 2]}';

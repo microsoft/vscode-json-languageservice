@@ -121,6 +121,27 @@ export class NumberASTNodeImpl extends ASTNodeImpl implements NumberASTNode {
 	}
 }
 
+// Keep the exact result only when rounding, overflow or underflow changes it.
+const integerValueOverrides = new WeakMap<NumberASTNode, boolean>();
+
+function hasIntegerValue(token: string, decimalPoint: number): boolean {
+	const exponentIndex = token.search(/[eE]/);
+	const end = exponentIndex === -1 ? token.length : exponentIndex;
+	const exponent = exponentIndex === -1 ? 0 : Number(token.slice(exponentIndex + 1));
+	const decimalPlaces = decimalPoint === -1 ? 0 : end - decimalPoint - 1;
+
+	// After shifting the decimal point, every remaining fractional digit must be zero.
+	let fractionalDigits = decimalPlaces - exponent;
+	for (let i = end - 1; i >= 0 && fractionalDigits > 0; i--) {
+		if (token[i] === '0') {
+			fractionalDigits--;
+		} else if (token[i] !== '.' && token[i] !== '-') {
+			return false;
+		}
+	}
+	return true;
+}
+
 export class StringASTNodeImpl extends ASTNodeImpl implements StringASTNode {
 	public type: 'string' = 'string';
 	public value: string;
@@ -590,7 +611,10 @@ function validate(n: ASTNode | undefined, schema: JSONSchema, validationResult: 
 		function matchesType(type: string) {
 			if (type === 'integer' && node.type === 'number') {
 				// Since draft-06, any number with a zero fractional part (e.g. 1.0) is an integer.
-				return node.isInteger || (context.schemaDraft >= SchemaDraft.v6 && Number.isInteger(node.value));
+				if (node.isInteger || context.schemaDraft < SchemaDraft.v6) {
+					return node.isInteger;
+				}
+				return integerValueOverrides.get(node) ?? Number.isInteger(node.value);
 			}
 			return node.type === type;
 		}
@@ -1672,7 +1696,12 @@ export function parse(textDocument: TextDocument, config?: JSONDocumentConfig): 
 			} catch (e) {
 				return _error(l10n.t('Invalid number format.'), ErrorCode.Undefined, node);
 			}
-			node.isInteger = tokenValue.indexOf('.') === -1 && (Number.isInteger(node.value) || !Number.isFinite(node.value));
+			const decimalPoint = tokenValue.indexOf('.');
+			const integer = hasIntegerValue(tokenValue, decimalPoint);
+			node.isInteger = decimalPoint === -1 && integer;
+			if (integer !== Number.isInteger(node.value)) {
+				integerValueOverrides.set(node, integer);
+			}
 		}
 		return _finalize(node, true);
 	}
