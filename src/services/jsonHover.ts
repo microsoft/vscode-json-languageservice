@@ -7,6 +7,7 @@ import * as Parser from '../parser/jsonParser.js';
 import * as SchemaService from './jsonSchemaService.js';
 import { JSONWorkerContribution } from '../jsonContributions.js';
 import { TextDocument, PromiseConstructor, Position, Range, Hover, MarkedString } from '../jsonLanguageTypes.js';
+import { equals } from '../utils/objects.js';
 
 export class JSONHover {
 
@@ -72,8 +73,9 @@ export class JSONHover {
 			for (const schema of matchingSchemas) {
 				title = title || schema.title;
 				markdownDescription = markdownDescription || schema.markdownDescription || toMarkdown(schema.description);
-				if (schema.enum) {
-					const idx = schema.enum.indexOf(Parser.getNodeValue(node));
+				if (Array.isArray(schema.enum) && (schema.markdownEnumDescriptions || schema.enumDescriptions)) {
+					const value = Parser.getNodeValue(node);
+					const idx = schema.enum.findIndex(candidate => equals(value, candidate));
 					if (schema.markdownEnumDescriptions) {
 						markdownEnumValueDescription = schema.markdownEnumDescriptions[idx];
 					} else if (schema.enumDescriptions) {
