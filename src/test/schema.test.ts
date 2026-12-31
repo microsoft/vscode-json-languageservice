@@ -5074,4 +5074,58 @@ suite('JSON Schema', () => {
 		const overlayRequiredErrors = validation.filter(v => messageContains(v.message, 'overlay is required'));
 		assert.strictEqual(overlayRequiredErrors.length, 0, 'Should not report missing properties when schema cannot be loaded due to untrusted error');
 	});
+
+	test('schema resolve error range targets the active string $schema property', async function () {
+		const assertSchemaErrorText = async (
+			ls: LanguageService,
+			content: string,
+			expectedText: string,
+			explicitSchema?: JSONSchema
+		) => {
+			const { textDoc, jsonDoc } = toDocument(content, undefined, 'file:///workspace/sample.json');
+			const diagnostics = await ls.doValidation(textDoc, jsonDoc, undefined, explicitSchema);
+			const schemaErrors = diagnostics.filter(d => d.code === ErrorCode.SchemaResolveError || d.code === ErrorCode.SchemaUnsupportedFeature);
+			assert.strictEqual(schemaErrors.length, 1, `Expected 1 schema diagnostic for ${content}, got ${JSON.stringify(diagnostics)}`);
+			assert.strictEqual(textDoc.getText(schemaErrors[0].range), expectedText, content);
+		};
+
+		let resolveCalls = 0;
+		const countingContext = {
+			resolveRelativePath: (relativePath: string, resource: string) => {
+				resolveCalls++;
+				return workspaceContext.resolveRelativePath(relativePath, resource);
+			}
+		};
+		const ls = getLanguageService({
+			schemaRequestService: newMockRequestService({ 'file:///workspace/valid.json': { type: 'object' } }),
+			workspaceContext: countingContext
+		});
+
+		const validDoc = toDocument('{\n  "name": "app",\n  "$schema": "./valid.json"\n}', undefined, 'file:///workspace/sample.json');
+		assert.deepStrictEqual(await ls.doValidation(validDoc.textDoc, validDoc.jsonDoc), []);
+		assert.strictEqual(resolveCalls, 1);
+
+		resolveCalls = 0;
+		await assertSchemaErrorText(ls, '{\n  "$schema": "./missing.json",\n  "name": "app"\n}', '"./missing.json"');
+		assert.strictEqual(resolveCalls, 1);
+
+		resolveCalls = 0;
+		await assertSchemaErrorText(ls, '{\n  "name": "app",\n  "$schema": "./missing.json"\n}', '"./missing.json"');
+		assert.strictEqual(resolveCalls, 1);
+
+		await assertSchemaErrorText(ls, '{\n  "name": "app",\n  "$schema": "https://example.com/missing.json"\n}', '"https://example.com/missing.json"');
+		await assertSchemaErrorText(ls, '{\n  "$schema": 123,\n  "$schema": "https://example.com/missing.json"\n}', '"https://example.com/missing.json"');
+		await assertSchemaErrorText(ls, '{\n  "name": "app",\n  "$schema": "",\n  "$schema": "https://example.com/missing.json"\n}', '{');
+		await assertSchemaErrorText(
+			ls,
+			'{\n  "name": "app",\n  "$schema": "https://example.com/unused.json"\n}',
+			'{',
+			{ $schema: 'http://json-schema.org/draft-03/schema#', type: 'object' }
+		);
+
+		const lsNoContext = getLanguageService({ schemaRequestService: newMockRequestService() });
+		lsNoContext.configure({ schemas: [{ uri: 'https://example.com/associated-missing.json', fileMatch: ['*.json'] }] });
+		await assertSchemaErrorText(lsNoContext, '{\n  "name": "app",\n  "$schema": ""\n}', '{');
+		await assertSchemaErrorText(lsNoContext, '{\n  "nested": {\n    "$schema": "https://example.com/nested.json"\n  }\n}', '{');
+	});
 });

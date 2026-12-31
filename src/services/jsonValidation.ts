@@ -47,6 +47,7 @@ export class JSONValidation {
 				diagnostics.push(problem);
 			}
 		};
+		const hasExplicitSchema = Boolean(schema);
 		const getDiagnostics = (schema: ResolvedSchema | undefined) => {
 			let trailingCommaSeverity = documentSettings?.trailingCommas ? toDiagnosticSeverity(documentSettings.trailingCommas) : DiagnosticSeverity.Error;
 			let commentSeverity = documentSettings?.comments ? toDiagnosticSeverity(documentSettings.comments) : this.commentSeverity;
@@ -57,7 +58,12 @@ export class JSONValidation {
 				const addSchemaProblem = (errorMessage: string, errorCode: ErrorCode, relatedInformation?: DiagnosticRelatedInformation[]) => {
 					if (jsonDocument.root && schemaRequest) {
 						const astRoot = jsonDocument.root;
-						const property = astRoot.type === 'object' ? astRoot.properties[0] : undefined;
+						const schemaProperty = !hasExplicitSchema && astRoot.type === 'object'
+							? astRoot.properties.find(p => p.keyNode.value === '$schema' && p.valueNode?.type === 'string')
+							: undefined;
+						const property = schemaProperty?.valueNode?.value
+							? schemaProperty
+							: (astRoot.type === 'object' ? astRoot.properties[0] : undefined);
 						if (property && property.keyNode.value === '$schema') {
 							const node = property.valueNode || property;
 							const range = Range.create(textDocument.positionAt(node.offset), textDocument.positionAt(node.offset + node.length));
